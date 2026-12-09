@@ -181,6 +181,41 @@ class TestEscalationRules(unittest.TestCase):
             res_more = llm_agent.triage_ticket(safe_faq, debug_dir=None)
         self.assertEqual(res_more.status, "escalated")
 
+    def test_multi_request_llm_safety_override_appends_handoff_and_preserves_citations(self) -> None:
+        from unittest.mock import patch
+
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        llm_agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=34,
+            issue=(
+                "How do I add extra time accommodation for a candidate? "
+                "Also my admin account is locked out because I lost my 2FA."
+            ),
+            subject="Extra time and lockout",
+            company="HackerRank",
+        )
+        ret = llm_agent.retriever.retrieve(ticket.issue, domain="hackerrank", top_k=1)
+        top_chunk = ret.chunks[0].chunk
+        partial_reply = {
+            "status": "replied",
+            "product_area": top_chunk.product_area,
+            "response": "Use More > Add Time Accommodation in the Candidates tab.",
+            "justification": "Answered the extra-time question.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [top_chunk.chunk_id],
+        }
+        with patch.object(llm_agent.llm, "complete_json", return_value=partial_reply):
+            res = llm_agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(res.status, "escalated")
+        self.assertIn(top_chunk.source_url, res.cited_urls)
+        self.assertIn(top_chunk.source_url, res.response)
+        self.assertIn("escalat", res.response.lower())
+        self.assertIn("multi-request", res.justification.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

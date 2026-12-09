@@ -116,3 +116,9 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
     - Live LLM: `status=1.000` (+0.167 vs pre-fix 0.833), `request_type=0.944`, `product_area=0.944` (+0.277), `url_grounding=1.000`, `esc_P=1.000`, `esc_R=1.000` (`http_calls=36`, `retries_on_transient=13`, `latency=129.639s`, `tokens_in=43158`, `tokens_out=3832`).
   - Zero remaining failures from transient 429/503 errors.
 - **Step (e)**: Added `code/tests/heldout_cases.csv` (10 held-out cases across all domains, risk gates, multi-request, and prompt injection; kept unrun pending evaluation approval).
+
+## Step (f) — Multi-Request & Citation Preservation Polish
+- **What changed**:
+  - `code/triage.py`: On multi-request LLM safety overrides, preserves safe grounded citations (`cited_urls`, `cited_paths`), appends a polite escalation handoff if missing, and explains both parts in `justification`. Monotonic escalation fallback also preserves `baseline_decision` citations.
+  - `code/tests/test_escalation.py`: Added regression test `test_multi_request_llm_safety_override_appends_handoff_and_preserves_citations`.
+- **Verification**: **30/30** unit tests pass; `--no-llm` metrics: `sample_support_tickets.csv` (`status=1.000, type=1.000, area=0.700, url=1.000, esc_P=1.000, esc_R=1.000`) and `edge_cases.csv` (`status=1.000, type=1.000, area=0.833, url=1.000, esc_P=1.000, esc_R=1.000`).

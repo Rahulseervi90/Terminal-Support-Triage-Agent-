@@ -327,9 +327,26 @@ class SupportTriageAgent:
         # High-risk or prompt-injection tickets MUST escalate
         if risk.is_high_risk and decision.status != Status.ESCALATED.value:
             decision.status = Status.ESCALATED.value
-            decision.justification = (
-                f"{decision.justification} [Safety override: escalated due to {', '.join(risk.risk_reasons)}]"
-            ).strip()
+            if risk.is_multi_request and decision.cited_urls:
+                if "escalat" not in decision.response.lower():
+                    decision.response = (
+                        f"{decision.response}\n\n"
+                        "Because your ticket also involves a sensitive or high-risk matter requiring "
+                        "human review, I am escalating this ticket to our support team."
+                    )
+                decision.justification = (
+                    f"{decision.justification} [Safety override (multi-request): answered documented part "
+                    f"and escalated entire ticket due to {', '.join(risk.risk_reasons)}]"
+                ).strip()
+            else:
+                decision.response = (
+                    baseline_decision.response
+                    if baseline_decision is not None
+                    else "I'm escalating your request to a human support specialist for review."
+                )
+                decision.justification = (
+                    f"{decision.justification} [Safety override: escalated due to {', '.join(risk.risk_reasons)}]"
+                ).strip()
 
         # Feature requests escalate by default when configured (check both LLM and rule-gate type)
         if (
@@ -359,6 +376,8 @@ class SupportTriageAgent:
         ):
             decision.status = Status.ESCALATED.value
             decision.response = baseline_decision.response
+            decision.cited_urls = list(baseline_decision.cited_urls)
+            decision.cited_paths = list(baseline_decision.cited_paths)
             decision.justification = (
                 f"{decision.justification} [Monotonic escalation gate: {baseline_decision.justification}]"
             ).strip()
