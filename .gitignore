@@ -26,9 +26,11 @@ build/
 .vscode/
 Thumbs.db
 
-# local data / caches the participant may create
-data/index/
-data/embeddings/
+# third-party corpus and ticket datasets (not redistributed)
+data/
+support_tickets/
+
+# local data / caches / debug traces
 .cache/
 debug/
 logs/
