@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PROVIDER_MODELS = {
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "openai": "gpt-4o-mini",
     "anthropic": "claude-3-5-haiku-latest",
 }
@@ -55,7 +55,7 @@ class TriageConfig:
     debug_dir: Path = field(init=False)
 
     llm_provider: str = "gemini"
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.5-flash-lite"
     api_key: str = ""
     llm_base_url: str = ""
     temperature: float = 0.0
@@ -83,7 +83,7 @@ class TriageConfig:
         load_dotenv(root / ".env")
 
         provider = os.environ.get("LLM_PROVIDER", "gemini").strip().lower() or "gemini"
-        default_model = DEFAULT_PROVIDER_MODELS.get(provider, "gemini-2.5-flash")
+        default_model = DEFAULT_PROVIDER_MODELS.get(provider, "gemini-3.5-flash-lite")
         model = os.environ.get("LLM_MODEL", default_model).strip() or default_model
         api_key = os.environ.get("API_KEY", "").strip()
         base_url = os.environ.get("LLM_BASE_URL", "").strip()

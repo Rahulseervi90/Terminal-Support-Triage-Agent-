@@ -148,6 +148,27 @@ class TestSchemaAndGrounding(unittest.TestCase):
             self.assertEqual(mock_call.call_count, 2)  # initial + 1 retry
             self.assertEqual(result.status, "escalated")
 
+    def test_llm_error_urls_are_sanitized_from_fallback_justification(self) -> None:
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=1,
+            issue="How can I delete a conversation in Claude?",
+            subject="Delete chat",
+            company="Claude",
+        )
+        with patch.object(
+            agent.llm,
+            "complete_json",
+            side_effect=RuntimeError("LLM HTTP 404: see https://external.example.com/docs"),
+        ):
+            result = agent.triage_ticket(ticket, debug_dir=None)
+            self.assertEqual(result.status, "escalated")
+            self.assertNotIn("https://external.example.com", result.justification)
+
 
 if __name__ == "__main__":
     unittest.main()

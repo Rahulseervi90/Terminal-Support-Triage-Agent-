@@ -17,6 +17,7 @@ from .models import (
     Status,
     TicketInput,
     TriageDecision,
+    URL_PATTERN,
     validate_decision,
 )
 from .retriever import BM25Retriever, RetrievalResult
@@ -226,7 +227,8 @@ class SupportTriageAgent:
                 last_errors = [msg]
                 validation_errors.append(msg)
 
-        # Validation failed after retry -> safe escalation fallback
+        # Validation failed after retry -> safe escalation fallback (strip any error URLs from justification)
+        safe_summary = URL_PATTERN.sub("[redacted-url]", "; ".join(validation_errors[-2:]))[:240]
         return TriageDecision(
             status=Status.ESCALATED.value,
             product_area="",
@@ -236,7 +238,7 @@ class SupportTriageAgent:
             ),
             justification=(
                 "Escalated after LLM output failed schema/grounding validation on retry: "
-                + "; ".join(validation_errors[-2:])
+                + safe_summary
             ),
             request_type=risk.suggested_request_type or RequestType.PRODUCT_ISSUE.value,
         )

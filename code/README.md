@@ -8,7 +8,7 @@ Requires **Python 3.11+** (uses only the Python standard library; no third-party
 
 1. Copy `.env.example` to `.env` if you want to enable LLM synthesis:
    - `LLM_PROVIDER` (`gemini` default, `openai`, or `anthropic`)
-   - `LLM_MODEL` (e.g. `gemini-2.5-flash`)
+   - `LLM_MODEL` (e.g. `gemini-3.5-flash-lite`)
    - `API_KEY` (read from environment variables only; never committed)
 2. Without an `API_KEY` (or with `--no-llm`), the agent runs the deterministic rule-based offline baseline.
 
