@@ -216,6 +216,7 @@ def build_fallback_decision(
     risk: RiskAssessment,
     min_score: float,
     min_overlap: int,
+    escalate_feature_requests: bool = True,
 ) -> TriageDecision:
     """Deterministic no-LLM fallback using retrieval confidence, corpus citations, and safety gates."""
     top_chunk = retrieved[0] if retrieved else None
@@ -224,7 +225,12 @@ def build_fallback_decision(
         and top_score >= min_score
         and top_chunk.token_overlap >= min_overlap
     )
-    area = top_chunk.chunk.product_area if (top_chunk and has_confident_hit) else ""
+    # product_area is populated only when both domain and category are clearly established
+    area = (
+        top_chunk.chunk.product_area
+        if (inferred_domain is not None and top_chunk is not None and has_confident_hit)
+        else ""
+    )
 
     # 1. Harmless chitchat or clearly unrelated out-of-scope query
     if risk.is_chitchat:
@@ -272,16 +278,22 @@ def build_fallback_decision(
             request_type=risk.suggested_request_type,
         )
 
-    # 3. Feature request with no direct resolution in docs -> reply or escalate safely
-    if risk.suggested_request_type == RequestType.FEATURE_REQUEST.value and not has_confident_hit:
+    # 3. Feature request -> escalate by default (configurable) without promising shipment
+    if risk.suggested_request_type == RequestType.FEATURE_REQUEST.value and (
+        escalate_feature_requests or not has_confident_hit
+    ):
         return TriageDecision(
             status=Status.ESCALATED.value,
             product_area=area,
             response=(
-                "Thank you for sharing this feature request. I'm escalating it to our support and "
-                "product team for review."
+                "Thank you for sharing this feature request. I cannot confirm whether or when this "
+                "capability may become available, so I'm escalating your request to our product and "
+                "support team for review."
             ),
-            justification="Feature request not directly covered by support corpus; escalated for team review.",
+            justification=(
+                "Feature request routed to escalation by default policy; no commitment made on "
+                "availability or roadmap."
+            ),
             request_type=RequestType.FEATURE_REQUEST.value,
         )
 

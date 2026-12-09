@@ -32,3 +32,21 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
     - `url_grounding_accuracy`: **0.833 → 1.000** (+0.167)
     - `escalation_precision`: **0.846 → 1.000** (+0.154)
     - `escalation_recall`: **0.917 → 0.917** (unchanged)
+
+## Iteration (b) — Input Normalization, `product_area` Blankness Rule & Feature-Request Policy
+- **What changed**:
+  - `code/models.py`: Added `normalize_ticket_text` and `TicketInput.__post_init__` to strip whitespace on `Issue`/`Subject`/`Company`, normalize `NaN`/`null`/`None `/empty values, and treat company names case-insensitively.
+  - `code/config.py`, `code/llm.py`, `code/triage.py`: Added `EscalationThresholds.escalate_feature_requests` (`ESCALATE_FEATURE_REQUESTS=true`), routing `feature_request` tickets to `escalated` by default without promising feature availability or shipment. Enforced `product_area=""` when `request_type=="invalid"`, domain is uninferred, or retrieval confidence is below threshold, while populating `product_area` when domain + category are clearly established.
+  - `README.md`: Documented `feature_request` and `product_area` design assumptions.
+  - Note on `product_area` ceiling: `sample_support_tickets.csv` contains labeler inconsistencies (e.g., row 5 tagged `privacy` for an article in `conversation-management`, row 6 tagged `conversation_management` on unrelated trivia while row 9 uses `""`, and row 8 tagged `general_support` on lost Visa card), placing a natural ceiling on `product_area` accuracy without ticket-specific tuning.
+- **Metric impact (`--no-llm`; live LLM skipped because `API_KEY` is unset)**:
+  - **`support_tickets/sample_support_tickets.csv` (10 rows)**:
+    - `status_accuracy`: **1.000** | `request_type_accuracy`: **0.900** | `product_area_accuracy`: **0.600** | `url_grounding_accuracy`: **1.000**
+    - `escalation_precision`: **1.000** (`TP=1, FP=0`) | `escalation_recall`: **1.000** (`TP=1, FN=0`)
+  - **`code/tests/edge_cases.csv` (18 rows)**:
+    - `status_accuracy`: **0.944** (unchanged)
+    - `request_type_accuracy`: **0.944** (unchanged)
+    - `product_area_accuracy`: **0.556 → 0.667** (+0.111)
+    - `url_grounding_accuracy`: **1.000** (unchanged)
+    - `escalation_precision`: **1.000 → 0.923** (`TP=12, FP=1`; row 4 awaits step `(c)` `Company=None` gating)
+    - `escalation_recall`: **0.917 → 1.000** (+0.083; `TP=12, FN=0`)

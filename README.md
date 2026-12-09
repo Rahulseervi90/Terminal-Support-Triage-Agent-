@@ -66,3 +66,9 @@ Requires **Python 3.11+** (core pipeline uses only the Python standard library).
 - **Credit**: Problem specification (`problem_statement.md`) and starter support corpus / ticket dataset schema are adapted from [interviewstreet/hackerrank-orchestrate-may26](https://github.com/interviewstreet/hackerrank-orchestrate-may26).
 - **License**: All original code, tests, and documentation in this repository are licensed under the [MIT License](./LICENSE). The third-party support articles (`data/`) and ticket CSVs (`support_tickets/`) are not redistributed in this repository.
 
+## Design Assumptions
+
+- **`feature_request` routing**: `problem_statement.md` lists `feature_request` as an allowed `request_type` and instructs agents to *"escalate high-risk, sensitive, or unsupported cases when appropriate"*, without specifying a per-type rule for feature requests. Because the support corpus documents existing capabilities rather than product roadmaps, feature requests escalate by default (`ESCALATE_FEATURE_REQUESTS=true` in `EscalationThresholds`) and never promise that a feature exists or will ship.
+- **`product_area` blankness**: `product_area` is left blank (`""`) when no domain/category is confidently established (`invalid` tickets, unresolved `Company=None`, or low-confidence retrieval), and populated when both domain and category are clearly matched.
+
+

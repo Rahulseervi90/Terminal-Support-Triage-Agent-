@@ -39,6 +39,7 @@ class EscalationThresholds:
     max_chunk_chars: int = 1200
     chunk_overlap_chars: int = 180
     top_k: int = 5
+    escalate_feature_requests: bool = True
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,9 @@ class TriageConfig:
         api_key = os.environ.get("API_KEY", "").strip()
         base_url = os.environ.get("LLM_BASE_URL", "").strip()
 
+        esc_features_raw = os.environ.get("ESCALATE_FEATURE_REQUESTS", "true").strip().lower()
+        escalate_feature_requests = esc_features_raw not in {"0", "false", "no"}
+
         thresholds = EscalationThresholds(
             min_retrieval_score=float(os.environ.get("MIN_RETRIEVAL_SCORE", "3.0")),
             min_token_overlap=int(os.environ.get("MIN_TOKEN_OVERLAP", "2")),
@@ -92,6 +96,7 @@ class TriageConfig:
             ),
             min_domain_margin=float(os.environ.get("MIN_DOMAIN_MARGIN", "1.25")),
             top_k=int(os.environ.get("RETRIEVAL_TOP_K", "5")),
+            escalate_feature_requests=escalate_feature_requests,
         )
 
         cfg = cls(

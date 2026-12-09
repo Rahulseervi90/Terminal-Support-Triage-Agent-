@@ -111,6 +111,18 @@ class TestSchemaAndGrounding(unittest.TestCase):
         self.assertEqual(truncated, "First complete sentence here.")
         self.assertNotIn("https://support.hackerrank.com/articles/48", truncated)
 
+    def test_ticket_input_normalizes_whitespace_and_empty_company_values(self) -> None:
+        t1 = TicketInput(0, "  Help needed  ", "  NaN ", " None ")
+        self.assertEqual(t1.issue, "Help needed")
+        self.assertEqual(t1.subject, "")
+        self.assertIsNone(t1.normalized_company)
+
+        t2 = TicketInput(1, "Question", "Subj", "  HackerRank  ")
+        self.assertEqual(t2.normalized_company, "hackerrank")
+
+        t3 = TicketInput(2, "Question", "Subj", "nan")
+        self.assertIsNone(t3.normalized_company)
+
     def test_llm_retries_once_then_falls_back_to_escalated(self) -> None:
         cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
         object.__setattr__(cfg, "api_key", "dummy-test-key")

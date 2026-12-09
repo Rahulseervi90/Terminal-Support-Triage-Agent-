@@ -25,7 +25,16 @@ class RequestType(str, Enum):
 
 
 VALID_DOMAINS = {"hackerrank", "claude", "visa"}
+EMPTY_COMPANY_VALUES = {"", "none", "nan", "null", "n/a"}
 URL_PATTERN = re.compile(r"https?://[^\s\)\]>\"']+", re.IGNORECASE)
+
+
+def normalize_ticket_text(value: str | None) -> str:
+    """Normalize input ticket text by stripping outer whitespace and treating NaN/None literals safely."""
+    cleaned = (value or "").strip()
+    if cleaned.lower() in {"nan", "null"}:
+        return ""
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -37,10 +46,21 @@ class TicketInput:
     subject: str
     company: str
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "issue", normalize_ticket_text(self.issue))
+        object.__setattr__(self, "subject", normalize_ticket_text(self.subject))
+        raw_company = (self.company or "").strip()
+        if raw_company.lower() in EMPTY_COMPANY_VALUES:
+            object.__setattr__(self, "company", "None" if raw_company else "")
+        else:
+            object.__setattr__(self, "company", raw_company)
+
     @property
     def normalized_company(self) -> str | None:
         """Return canonical lowercase domain name if explicitly provided, else None."""
         cleaned = (self.company or "").strip().lower()
+        if cleaned in EMPTY_COMPANY_VALUES:
+            return None
         if cleaned in VALID_DOMAINS:
             return cleaned
         return None

@@ -63,6 +63,29 @@ class TestEscalationRules(unittest.TestCase):
         self.assertEqual(res.status, "replied")
         self.assertEqual(res.request_type, "invalid")
 
+    def test_feature_request_escalates_by_default_without_promising_shipment(self) -> None:
+        ticket = TicketInput(
+            row_index=12,
+            issue="Feature request: please add a native Rust WASM offline debugger to HackerRank Screen.",
+            subject="Feature idea",
+            company="HackerRank",
+        )
+        res = self.agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(res.status, "escalated")
+        self.assertEqual(res.request_type, "feature_request")
+        self.assertIn("cannot confirm", res.response.lower())
+
+    def test_product_area_blank_when_domain_unknown_on_escalation(self) -> None:
+        ticket = TicketInput(
+            row_index=13,
+            issue="The site is down and returning 502 errors across all pages.",
+            subject="",
+            company="None ",
+        )
+        res = self.agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(res.status, "escalated")
+        self.assertEqual(res.product_area, "")
+
 
 if __name__ == "__main__":
     unittest.main()

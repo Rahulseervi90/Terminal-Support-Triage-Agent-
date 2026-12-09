@@ -153,6 +153,7 @@ class SupportTriageAgent:
                 risk=risk,
                 min_score=self.config.thresholds.min_retrieval_score,
                 min_overlap=self.config.thresholds.min_token_overlap,
+                escalate_feature_requests=self.config.thresholds.escalate_feature_requests,
             )
         else:
             mode_used = f"llm:{self.config.llm_provider}"
@@ -165,7 +166,7 @@ class SupportTriageAgent:
             )
 
         # Enforce hard safety & grounding invariants on final decision
-        decision = self._enforce_safety_invariants(decision, retrieval, risk)
+        decision = self._enforce_safety_invariants(decision, retrieval, risk, inferred_domain)
 
         if debug_dir is not None:
             self._write_debug_trace(
@@ -239,6 +240,7 @@ class SupportTriageAgent:
         decision: TriageDecision,
         retrieval: RetrievalResult,
         risk: RiskAssessment,
+        inferred_domain: str | None = None,
     ) -> TriageDecision:
         """Apply deterministic safety overrides regardless of LLM output."""
         top_chunk = retrieval.chunks[0] if retrieval.chunks else None
@@ -255,6 +257,30 @@ class SupportTriageAgent:
                 f"{decision.justification} [Safety override: escalated due to {', '.join(risk.risk_reasons)}]"
             ).strip()
 
+        # Feature requests escalate by default when configured
+        if (
+            self.config.thresholds.escalate_feature_requests
+            and decision.request_type == RequestType.FEATURE_REQUEST.value
+            and decision.status != Status.ESCALATED.value
+        ):
+            decision.status = Status.ESCALATED.value
+            decision.response = (
+                "Thank you for sharing this feature request. I cannot confirm whether or when this "
+                "capability may become available, so I'm escalating your request to our product and "
+                "support team for review."
+            )
+            decision.justification = (
+                f"{decision.justification} [Feature-request escalation policy applied]"
+            ).strip()
+
+        # Blank product_area when invalid, domain uninferred, or low retrieval confidence
+        if (
+            decision.request_type == RequestType.INVALID.value
+            or inferred_domain is None
+            or low_conf
+        ):
+            decision.product_area = ""
+
         # Low retrieval confidence cannot be replied unless classified as invalid out-of-scope
         if (
             low_conf
@@ -262,6 +288,7 @@ class SupportTriageAgent:
             and decision.request_type != RequestType.INVALID.value
         ):
             decision.status = Status.ESCALATED.value
+            decision.product_area = ""
             decision.response = (
                 "I couldn't find enough verified information in our support documentation to answer "
                 "this confidently. I'm escalating your ticket to a human support specialist."
