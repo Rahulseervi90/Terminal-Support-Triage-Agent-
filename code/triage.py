@@ -31,8 +31,8 @@ def _format_corpus_context(chunks: list[RetrievedChunk]) -> str:
     for idx, rc in enumerate(chunks, start=1):
         c = rc.chunk
         lines.append(
-            f"[Doc {idx}] domain={c.domain} product_area={c.product_area} "
-            f"title={c.title!r} url={c.source_url or c.rel_path} score={rc.score:.2f}"
+            f"[Doc {idx}] chunk_id={c.chunk_id!r} domain={c.domain} "
+            f"product_area={c.product_area} title={c.title!r} score={rc.score:.2f}"
         )
         lines.append(c.text.strip())
         lines.append("---")
@@ -72,18 +72,63 @@ def _build_llm_prompt(
     return "\n".join(parts)
 
 
-def _decision_from_dict(payload: dict[str, Any]) -> TriageDecision:
-    cited = payload.get("cited_urls") or []
-    if not isinstance(cited, list):
-        cited = []
-    return TriageDecision(
-        status=str(payload.get("status", "")).strip().lower(),
+def _decision_from_dict(
+    payload: dict[str, Any],
+    retrieved_chunks: list[RetrievedChunk],
+) -> tuple[TriageDecision, list[str]]:
+    """Convert raw LLM JSON into TriageDecision and deterministically map cited_chunk_ids -> URLs."""
+    chunk_by_id = {rc.chunk.chunk_id: rc.chunk for rc in retrieved_chunks}
+    raw_ids = payload.get("cited_chunk_ids")
+    if raw_ids is None:
+        raw_ids = []
+    if not isinstance(raw_ids, list):
+        return (
+            TriageDecision(status="", product_area="", response="", justification="", request_type=""),
+            ["cited_chunk_ids must be a list of chunk_id strings"],
+        )
+
+    mapping_errors: list[str] = []
+    cited_urls: list[str] = []
+    cited_paths: list[str] = []
+    source_labels: list[str] = []
+
+    for raw_id in raw_ids:
+        cid = str(raw_id).strip()
+        if not cid:
+            continue
+        chunk = chunk_by_id.get(cid)
+        if chunk is None:
+            mapping_errors.append(f"Unknown cited_chunk_id {cid!r}; not in retrieved chunks")
+            continue
+        url = (chunk.source_url or chunk.final_url).strip()
+        if url and url not in cited_urls:
+            cited_urls.append(url)
+        if chunk.rel_path not in cited_paths:
+            cited_paths.append(chunk.rel_path)
+        label = f"{chunk.title} ({url or chunk.rel_path})"
+        if label not in source_labels:
+            source_labels.append(label)
+
+    status = str(payload.get("status", "")).strip().lower()
+    request_type = str(payload.get("request_type", "")).strip().lower()
+    response = str(payload.get("response", "")).strip()
+
+    if status == Status.REPLIED.value and request_type != RequestType.INVALID.value and not source_labels:
+        mapping_errors.append("replied non-invalid decision must cite at least one valid chunk_id")
+
+    if source_labels and response:
+        response = f"{response}\n\nSources: " + "; ".join(source_labels)
+
+    decision = TriageDecision(
+        status=status,
         product_area=str(payload.get("product_area", "")).strip(),
-        response=str(payload.get("response", "")).strip(),
+        response=response,
         justification=str(payload.get("justification", "")).strip(),
-        request_type=str(payload.get("request_type", "")).strip().lower(),
-        cited_urls=[str(u).strip() for u in cited if str(u).strip()],
+        request_type=request_type,
+        cited_urls=cited_urls,
+        cited_paths=cited_paths,
     )
+    return decision, mapping_errors
 
 
 class SupportTriageAgent:
@@ -211,8 +256,8 @@ class SupportTriageAgent:
             )
             try:
                 raw_dict = self.llm.complete_json(prompt)
-                candidate = _decision_from_dict(raw_dict)
-                errs = validate_decision(
+                candidate, map_errs = _decision_from_dict(raw_dict, retrieval.chunks)
+                errs = map_errs + validate_decision(
                     candidate,
                     allowed_product_areas=self.allowed_product_areas,
                     retrieved_chunks=retrieval.chunks,

@@ -132,10 +132,10 @@ class TestSchemaAndGrounding(unittest.TestCase):
         bad_payload = {
             "status": "replied",
             "product_area": "conversation_management",
-            "response": "See https://hallucinated.example.org/help",
-            "justification": "Test bad URL",
+            "response": "You can delete a conversation from the header menu.",
+            "justification": "Test unknown chunk_id",
             "request_type": "product_issue",
-            "cited_urls": ["https://hallucinated.example.org/help"],
+            "cited_chunk_ids": ["nonexistent:doc#999"],
         }
         ticket = TicketInput(
             row_index=0,
@@ -147,6 +147,35 @@ class TestSchemaAndGrounding(unittest.TestCase):
             result = agent.triage_ticket(ticket, debug_dir=None)
             self.assertEqual(mock_call.call_count, 2)  # initial + 1 retry
             self.assertEqual(result.status, "escalated")
+
+    def test_llm_chunk_id_maps_deterministically_to_source_url(self) -> None:
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=2,
+            issue="How can I delete or rename a conversation in Claude?",
+            subject="Delete chat",
+            company="Claude",
+        )
+        ret = agent.retriever.retrieve(ticket.issue, domain="claude", top_k=3)
+        top_chunk = ret.chunks[0].chunk
+
+        llm_payload = {
+            "status": "replied",
+            "product_area": top_chunk.product_area,
+            "response": "Open the conversation menu and choose Delete.",
+            "justification": "Answered directly from retrieved article.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [top_chunk.chunk_id],
+        }
+        with patch.object(agent.llm, "complete_json", return_value=llm_payload):
+            result = agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(result.status, "replied")
+        self.assertIn(top_chunk.source_url, result.cited_urls)
+        self.assertIn(top_chunk.source_url, result.response)
 
     def test_llm_error_urls_are_sanitized_from_fallback_justification(self) -> None:
         cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)

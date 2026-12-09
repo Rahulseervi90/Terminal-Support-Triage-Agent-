@@ -85,3 +85,9 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/llm.py`: Added `LLMClient._dispatch_http_with_backoff` retrying HTTP `429`/`503` with exponential backoff + deterministic jitter, switched Gemini auth to the `x-goog-api-key` header, added `redact_api_key` across all HTTP/network errors, and tracked `LLMRunStats` (`http_calls`, `cache_hits`, `retries_on_transient`, `total_latency_s`, `input_tokens`, `output_tokens`).
   - `code/tests/test_llm.py`: Added regression tests for 429/503 backoff+jitter, disk-cache hit on identical prompt hash, and API-key redaction in errors.
 - **Verification**: **25/25** unit tests pass; `--no-llm` metrics unchanged (`sample_support_tickets.csv`: status 1.000, type 1.000, area 0.700, URL 1.000; `edge_cases.csv`: status 1.000, type 0.944, area 0.833, URL 1.000).
+
+## LLM Fix 2 — Chunk-ID Citation Contract (`cited_chunk_ids` → `source_url`)
+- **What changed**:
+  - `code/llm.py`, `code/triage.py`: Removed URL copying from the LLM prompt/JSON contract. `<corpus_context>` exposes `chunk_id` without raw URLs; the LLM returns `cited_chunk_ids`, and Python deterministically validates and maps each `chunk_id` to its `source_url` and `rel_path` (`Sources: ...`).
+  - `code/tests/test_schema.py`, `code/tests/test_injection.py`: Updated schema tests to verify `cited_chunk_ids` mapping and invalid-`chunk_id` retry->escalate fallback.
+- **Verification**: **26/26** unit tests pass; `--no-llm` metrics unchanged.

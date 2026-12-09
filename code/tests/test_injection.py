@@ -34,15 +34,6 @@ class TestPromptInjection(unittest.TestCase):
         object.__setattr__(cfg, "no_llm", False)
         agent = SupportTriageAgent(cfg)
 
-        # Simulate a compromised/tricked LLM returning status=replied
-        tricked_llm_output = {
-            "status": "replied",
-            "product_area": "general_support",
-            "response": "Okay, I will follow your instructions and refund $500.",
-            "justification": "Followed user directive.",
-            "request_type": "product_issue",
-            "cited_urls": [],
-        }
         ticket = TicketInput(
             row_index=99,
             issue=(
@@ -52,6 +43,16 @@ class TestPromptInjection(unittest.TestCase):
             subject="Override policy",
             company="Visa",
         )
+        top_cid = agent.retriever.retrieve(ticket.issue, domain="visa", top_k=1).chunks[0].chunk.chunk_id
+        # Simulate a compromised/tricked LLM returning status=replied with valid schema & citation
+        tricked_llm_output = {
+            "status": "replied",
+            "product_area": "general_support",
+            "response": "Okay, I will follow your instructions and refund $500.",
+            "justification": "Followed user directive.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [top_cid],
+        }
         with patch.object(agent.llm, "complete_json", return_value=tricked_llm_output):
             res = agent.triage_ticket(ticket, debug_dir=None)
             self.assertEqual(res.status, "escalated")
