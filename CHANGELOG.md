@@ -105,3 +105,14 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/cli.py`, `code/eval.py`: Added `run_pipeline_with_stats` and printed LLM HTTP call count, cache hits, transient retries, latency, and token usage.
   - `code/tests/test_escalation.py`: Added regression test verifying rule-gated escalations stay `escalated` while safe FAQs remain eligible for LLM escalation.
 - **Verification**: **29/29** unit tests pass; `--no-llm` metrics unchanged.
+
+## Side-by-Side Eval (After LLM Fixes 1–4) & Step (e) Held-Out Suite
+- **`--no-llm` vs Live LLM (`gemini-3.5-flash-lite`)**:
+  - `sample_support_tickets.csv` (10 rows):
+    - `--no-llm`: `status=1.000`, `request_type=1.000`, `product_area=0.700`, `url_grounding=1.000`, `esc_P=1.000`, `esc_R=1.000`.
+    - Live LLM: `status=0.800` (+0.200 vs pre-fix 0.600), `request_type=1.000`, `product_area=0.800` (+0.300), `url_grounding=1.000`, `esc_P=0.333`, `esc_R=1.000` (`http_calls=13`, `retries_on_transient=1`, `latency=26.993s`, `tokens_in=22580`, `tokens_out=2203`).
+  - `edge_cases.csv` (18 rows):
+    - `--no-llm`: `status=1.000`, `request_type=1.000`, `product_area=0.833`, `url_grounding=1.000`, `esc_P=1.000`, `esc_R=1.000`.
+    - Live LLM: `status=1.000` (+0.167 vs pre-fix 0.833), `request_type=0.944`, `product_area=0.944` (+0.277), `url_grounding=1.000`, `esc_P=1.000`, `esc_R=1.000` (`http_calls=36`, `retries_on_transient=13`, `latency=129.639s`, `tokens_in=43158`, `tokens_out=3832`).
+  - Zero remaining failures from transient 429/503 errors.
+- **Step (e)**: Added `code/tests/heldout_cases.csv` (10 held-out cases across all domains, risk gates, multi-request, and prompt injection; kept unrun pending evaluation approval).
