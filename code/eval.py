@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from .cli import read_tickets_csv, run_pipeline
+from .cli import read_tickets_csv, run_pipeline_with_stats
 from .config import TriageConfig
 from .corpus import corpus_url_set, load_corpus_chunks
 from .models import extract_urls
@@ -160,10 +160,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     corpus_urls = corpus_url_set(chunks)
 
     pred_path = args.pred
+    llm_stats: dict[str, float | int] | None = None
     if args.run:
         if pred_path is None:
             pred_path = cfg.debug_dir / f"pred_{args.gold.stem}.csv"
-        run_pipeline(args.gold, pred_path, cfg, write_debug=True)
+        _, _, llm_stats = run_pipeline_with_stats(args.gold, pred_path, cfg, write_debug=True)
     elif pred_path is None:
         parser.error("Provide --pred or pass --run")
 
@@ -171,6 +172,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ = read_tickets_csv(args.gold)
     report = evaluate_predictions(args.gold, pred_path, corpus_urls)
     print_report(args.gold.name, report)
+    if llm_stats and (llm_stats["http_calls"] or llm_stats["cache_hits"]):
+        print(
+            f"LLM telemetry: http_calls={llm_stats['http_calls']} "
+            f"cache_hits={llm_stats['cache_hits']} "
+            f"retries_on_transient={llm_stats['retries_on_transient']} "
+            f"latency={llm_stats['total_latency_s']}s "
+            f"tokens_in={llm_stats['input_tokens']} tokens_out={llm_stats['output_tokens']}"
+        )
     return 0
 
 

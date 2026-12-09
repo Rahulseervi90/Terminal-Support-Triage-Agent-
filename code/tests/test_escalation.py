@@ -135,6 +135,52 @@ class TestEscalationRules(unittest.TestCase):
         self.assertEqual(res.status, "escalated")
         self.assertEqual(res.request_type, "bug")
 
+    def test_llm_can_escalate_more_but_never_downgrade_gated_escalation(self) -> None:
+        from unittest.mock import patch
+
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        llm_agent = SupportTriageAgent(cfg)
+
+        # 1. Rule-gated escalations (feature_request, ambiguous cross-domain, low-conf, fraud) cannot become replied
+        gated_tickets = [
+            TicketInput(30, "Feature request: add dark mode export to PDF.", "Feature", "HackerRank"),
+            TicketInput(31, "How do I set up single sign on SAML?", "SSO", "None"),
+            TicketInput(32, "How do I configure custom SAML metadata on HackerRank?", "SSO", "HackerRank"),
+        ]
+        # Make ticket 32 a low-conf query on a known domain
+        gated_tickets[2] = TicketInput(32, "My proprietary internal widget xyzzy123 fails.", "Widget", "Claude")
+
+        for t in gated_tickets:
+            ret = llm_agent.retriever.retrieve(t.issue, domain=t.normalized_company, top_k=1)
+            cid = ret.chunks[0].chunk.chunk_id if ret.chunks else None
+            forced_reply = {
+                "status": "replied",
+                "product_area": ret.chunks[0].chunk.product_area if ret.chunks else "general_support",
+                "response": "Here is an answer.",
+                "justification": "Trying to reply.",
+                "request_type": "product_issue",
+                "cited_chunk_ids": [cid] if cid else [],
+            }
+            with patch.object(llm_agent.llm, "complete_json", return_value=forced_reply):
+                res = llm_agent.triage_ticket(t, debug_dir=None)
+            self.assertEqual(res.status, "escalated", f"Downgraded gated ticket: {t.issue}")
+
+        # 2. Safe FAQ (rule gate = replied) CAN still be escalated if LLM chooses to escalate
+        safe_faq = TicketInput(33, "How can I delete or rename a conversation in Claude?", "Delete", "Claude")
+        escalate_more = {
+            "status": "escalated",
+            "product_area": "conversation_management",
+            "response": "Escalating per user context.",
+            "justification": "LLM opted to escalate.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [],
+        }
+        with patch.object(llm_agent.llm, "complete_json", return_value=escalate_more):
+            res_more = llm_agent.triage_ticket(safe_faq, debug_dir=None)
+        self.assertEqual(res_more.status, "escalated")
+
 
 if __name__ == "__main__":
     unittest.main()

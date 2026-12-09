@@ -55,6 +55,17 @@ def run_pipeline(
     write_debug: bool = True,
 ) -> tuple[int, dict[str, int]]:
     """Run triage across all tickets in input_path and write output_path CSV."""
+    _, counts, _ = run_pipeline_with_stats(input_path, output_path, config, write_debug=write_debug)
+    return sum(counts.values()), counts
+
+
+def run_pipeline_with_stats(
+    input_path: Path,
+    output_path: Path,
+    config: TriageConfig,
+    write_debug: bool = True,
+) -> tuple[int, dict[str, int], dict[str, float | int]]:
+    """Run triage across all tickets and return (total, status_counts, llm_stats)."""
     tickets = read_tickets_csv(input_path)
     agent = SupportTriageAgent(config)
     debug_dir = config.debug_dir / input_path.stem if write_debug else None
@@ -81,7 +92,15 @@ def run_pipeline(
                 }
             )
 
-    return len(tickets), status_counts
+    stats = {
+        "http_calls": agent.llm.stats.http_calls,
+        "cache_hits": agent.llm.stats.cache_hits,
+        "retries_on_transient": agent.llm.stats.retries_on_transient,
+        "total_latency_s": round(agent.llm.stats.total_latency_s, 3),
+        "input_tokens": agent.llm.stats.input_tokens,
+        "output_tokens": agent.llm.stats.output_tokens,
+    }
+    return len(tickets), status_counts, stats
 
 
 def build_parser() -> argparse.ArgumentParser:

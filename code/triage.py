@@ -192,21 +192,23 @@ class SupportTriageAgent:
         validation_errors: list[str] = []
         decision: TriageDecision
 
+        baseline_decision = build_fallback_decision(
+            ticket=ticket,
+            retrieved=retrieval.chunks,
+            top_score=retrieval.top_score,
+            inferred_domain=inferred_domain,
+            risk=risk,
+            min_score=self.config.thresholds.min_retrieval_score,
+            min_overlap=self.config.thresholds.min_token_overlap,
+            escalate_feature_requests=self.config.thresholds.escalate_feature_requests,
+            query_coverage=retrieval.query_coverage,
+            min_coverage=self.config.thresholds.min_query_coverage,
+            strong_score_override=self.config.thresholds.strong_score_override,
+            ambiguous_in_scope_score=self.config.thresholds.ambiguous_in_scope_score,
+        )
+
         if not self.llm.is_available():
-            decision = build_fallback_decision(
-                ticket=ticket,
-                retrieved=retrieval.chunks,
-                top_score=retrieval.top_score,
-                inferred_domain=inferred_domain,
-                risk=risk,
-                min_score=self.config.thresholds.min_retrieval_score,
-                min_overlap=self.config.thresholds.min_token_overlap,
-                escalate_feature_requests=self.config.thresholds.escalate_feature_requests,
-                query_coverage=retrieval.query_coverage,
-                min_coverage=self.config.thresholds.min_query_coverage,
-                strong_score_override=self.config.thresholds.strong_score_override,
-                ambiguous_in_scope_score=self.config.thresholds.ambiguous_in_scope_score,
-            )
+            decision = baseline_decision
         else:
             mode_used = f"llm:{self.config.llm_provider}"
             decision = self._run_llm_with_retry(
@@ -217,8 +219,14 @@ class SupportTriageAgent:
                 validation_errors=validation_errors,
             )
 
-        # Enforce hard safety & grounding invariants on final decision
-        decision = self._enforce_safety_invariants(decision, retrieval, risk, inferred_domain)
+        # Enforce hard safety & monotonic escalation invariants on final decision
+        decision = self._enforce_safety_invariants(
+            decision,
+            retrieval,
+            risk,
+            inferred_domain=inferred_domain,
+            baseline_decision=baseline_decision,
+        )
 
         if debug_dir is not None:
             self._write_debug_trace(
@@ -294,8 +302,9 @@ class SupportTriageAgent:
         retrieval: RetrievalResult,
         risk: RiskAssessment,
         inferred_domain: str | None = None,
+        baseline_decision: TriageDecision | None = None,
     ) -> TriageDecision:
-        """Apply deterministic safety overrides regardless of LLM output."""
+        """Apply deterministic safety and monotonic escalation overrides over LLM output."""
         top_chunk = retrieval.chunks[0] if retrieval.chunks else None
         coverage_ok = bool(
             retrieval.query_coverage >= self.config.thresholds.min_query_coverage
@@ -322,13 +331,17 @@ class SupportTriageAgent:
                 f"{decision.justification} [Safety override: escalated due to {', '.join(risk.risk_reasons)}]"
             ).strip()
 
-        # Feature requests escalate by default when configured
+        # Feature requests escalate by default when configured (check both LLM and rule-gate type)
         if (
             self.config.thresholds.escalate_feature_requests
-            and decision.request_type == RequestType.FEATURE_REQUEST.value
+            and (
+                decision.request_type == RequestType.FEATURE_REQUEST.value
+                or risk.suggested_request_type == RequestType.FEATURE_REQUEST.value
+            )
             and decision.status != Status.ESCALATED.value
         ):
             decision.status = Status.ESCALATED.value
+            decision.request_type = RequestType.FEATURE_REQUEST.value
             decision.response = (
                 "Thank you for sharing this feature request. I cannot confirm whether or when this "
                 "capability may become available, so I'm escalating your request to our product and "
@@ -336,6 +349,18 @@ class SupportTriageAgent:
             )
             decision.justification = (
                 f"{decision.justification} [Feature-request escalation policy applied]"
+            ).strip()
+
+        # Monotonic escalation invariant: LLM can escalate more, never downgrade a rule-gated escalation
+        if (
+            baseline_decision is not None
+            and baseline_decision.status == Status.ESCALATED.value
+            and decision.status != Status.ESCALATED.value
+        ):
+            decision.status = Status.ESCALATED.value
+            decision.response = baseline_decision.response
+            decision.justification = (
+                f"{decision.justification} [Monotonic escalation gate: {baseline_decision.justification}]"
             ).strip()
 
         # Blank product_area when invalid, domain uninferred, or low retrieval confidence
