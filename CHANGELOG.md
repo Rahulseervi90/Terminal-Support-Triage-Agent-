@@ -122,3 +122,10 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/triage.py`: On multi-request LLM safety overrides, preserves safe grounded citations (`cited_urls`, `cited_paths`), appends a polite escalation handoff if missing, and explains both parts in `justification`. Monotonic escalation fallback also preserves `baseline_decision` citations.
   - `code/tests/test_escalation.py`: Added regression test `test_multi_request_llm_safety_override_appends_handoff_and_preserves_citations`.
 - **Verification**: **30/30** unit tests pass; `--no-llm` metrics: `sample_support_tickets.csv` (`status=1.000, type=1.000, area=0.700, url=1.000, esc_P=1.000, esc_R=1.000`) and `edge_cases.csv` (`status=1.000, type=1.000, area=0.833, url=1.000, esc_P=1.000, esc_R=1.000`).
+
+## Informational vs Actionable Escalation Prompt Rule
+- **What changed**:
+  - `code/llm.py`: Added general `SYSTEM_PROMPT` rule instructing the LLM to reply when retrieved docs directly answer an informational question (e.g., how/where to report or do something) and escalate when human action on a specific account/case is needed.
+  - `code/safety.py`: Avoided misclassifying `"bug bounty"` as a software bug (`\bbug\b(?!\s+bounty)`) and allowed informational `"where/how do I report..."` security-reporting FAQs without triggering `legal_or_security_issue` unless active compromise/breach/legal terms appear.
+  - `code/tests/test_schema.py`: Added regression test `test_informational_how_to_report_question_replies_when_grounded` (non-sample case).
+- **Verification**: **31/31** unit tests pass.

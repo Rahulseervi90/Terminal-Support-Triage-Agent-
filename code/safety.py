@@ -45,7 +45,7 @@ OUTAGE_BUG_PATTERNS = (
     re.compile(r"\b(?:pages?|dashboard|site|portal|service)\s+(?:are|is)\s+(?:not\s+accessible|inaccessible|unreachable|down)\b", re.I),
     re.compile(r"\b(?:5\d{2}\s*(?:error|bad\s+gateway|internal\s+server|service\s+unavailable|gateway\s+timeout)|5xx)\b", re.I),
     re.compile(r"\bmajor\s+outage\b|\boutage\b", re.I),
-    re.compile(r"\bcrashing\b|\bcrash(?:es|ed)?\b|\bbug\b|\bbroken\b", re.I),
+    re.compile(r"\bcrashing\b|\bcrash(?:es|ed)?\b|\bbug\b(?!\s+bounty)|\bbroken\b", re.I),
 )
 
 FRAUD_DISPUTE_PATTERNS = (
@@ -146,7 +146,11 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
         reasons.append("assessment_integrity")
 
     if _matches_any(combined, LEGAL_SECURITY_PATTERNS):
-        reasons.append("legal_or_security_issue")
+        if not (
+            FAQ_REPORT_LOST_CARD_RE.search(combined)
+            and not re.search(r"\b(?:subpoena|lawsuit|legal\s+notice|attorney|gdpr|data\s+breach|exploit|zero[- ]day|compromised)\b", combined, re.I)
+        ):
+            reasons.append("legal_or_security_issue")
 
     is_chitchat = _matches_any(ticket.issue, CHITCHAT_PATTERNS) and not reasons
     is_multi = detect_multi_request(ticket.issue)

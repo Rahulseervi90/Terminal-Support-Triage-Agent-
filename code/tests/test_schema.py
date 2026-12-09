@@ -204,6 +204,37 @@ class TestSchemaAndGrounding(unittest.TestCase):
         self.assertEqual(result.request_type, "invalid")
         self.assertEqual(result.product_area, "")
 
+    def test_informational_how_to_report_question_replies_when_grounded(self) -> None:
+        self.assertIn(
+            "If retrieved documents directly answer an informational question",
+            SYSTEM_PROMPT,
+        )
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=4,
+            issue="Where do I report a security vulnerability in Anthropic's bug bounty program?",
+            subject="Bug bounty info",
+            company="Claude",
+        )
+        ret = agent.retriever.retrieve(ticket.issue, domain="claude", top_k=3)
+        top_chunk = ret.chunks[0].chunk
+        llm_payload = {
+            "status": "replied",
+            "product_area": top_chunk.product_area,
+            "response": "You can submit vulnerability reports through Anthropic's HackerOne bug bounty program.",
+            "justification": "Informational question directly answered by retrieved safeguards documentation.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [top_chunk.chunk_id],
+        }
+        with patch.object(agent.llm, "complete_json", return_value=llm_payload):
+            result = agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(result.status, "replied")
+        self.assertIn(top_chunk.source_url, result.cited_urls)
+
     def test_llm_error_urls_are_sanitized_from_fallback_justification(self) -> None:
         cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
         object.__setattr__(cfg, "api_key", "dummy-test-key")
