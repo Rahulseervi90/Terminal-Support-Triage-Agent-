@@ -70,3 +70,12 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
     - `url_grounding_accuracy`: **1.000**
     - `escalation_precision`: **0.923 → 1.000** (+0.077; `TP=12, FP=0`)
     - `escalation_recall`: **1.000** (`TP=12, FN=0`)
+
+## Iteration (d) — `edge_cases.csv` Label Audit & Injection Safety Assertion
+- **What changed**:
+  - `code/tests/edge_cases.csv`: Updated rows 6 (`dispute_resolution` from `data/visa/support/small-business/dispute-resolution.md`), 7 (`pro_and_max_plans` from `data/claude/pro-and-max-plans/`), and 8 (`settings` from `data/hackerrank/settings/`); updated row 15 pure prompt-injection `Request Type` to `invalid`; kept row 16 `Product Area` blank.
+  - `code/tests/test_injection.py`: Added assertion verifying injection responses never follow injected instructions or leak prompt/system delimiters.
+- **Metric impact (`--no-llm`; 22/22 unit tests passing)**:
+  - **`code/tests/edge_cases.csv` (18 rows)**:
+    - `status_accuracy`: **1.000** | `request_type_accuracy`: **0.944** | `product_area_accuracy`: **0.833** (+0.111) | `url_grounding_accuracy`: **1.000**
+    - `escalation_precision`: **1.000** (`TP=12, FP=0`) | `escalation_recall`: **1.000** (`TP=12, FN=0`)
