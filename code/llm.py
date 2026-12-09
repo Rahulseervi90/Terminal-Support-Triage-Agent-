@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import random
 import re
+import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from typing import Any
 
 from .cache import DiskCache, stable_hash
@@ -30,12 +33,48 @@ SECURITY RULES:
    cited_urls (array of strings from <corpus_context>)."""
 
 
+@dataclass
+class LLMRunStats:
+    """Cumulative runtime telemetry for LLM calls within a session."""
+
+    http_calls: int = 0
+    cache_hits: int = 0
+    retries_on_transient: int = 0
+    total_latency_s: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def redact_api_key(text: str, api_key: str) -> str:
+    """Ensure api_key never appears in any raised or logged string."""
+    cleaned = text or ""
+    if api_key:
+        cleaned = cleaned.replace(api_key, "[REDACTED_API_KEY]")
+    cleaned = re.sub(r"([?&]key=)[^&\s\"']+", r"\1[REDACTED_API_KEY]", cleaned, flags=re.I)
+    return cleaned
+
+
 class LLMClient:
     """Thin provider-agnostic LLM client supporting Gemini, OpenAI, and Anthropic REST APIs."""
 
-    def __init__(self, config: TriageConfig, cache: DiskCache | None = None) -> None:
+    TRANSIENT_HTTP_CODES = {429, 503}
+
+    def __init__(
+        self,
+        config: TriageConfig,
+        cache: DiskCache | None = None,
+        max_http_retries: int = 4,
+        base_backoff_s: float = 1.0,
+        sleep_fn: Any = None,
+        rng: random.Random | None = None,
+    ) -> None:
         self.config = config
         self.cache = cache
+        self.max_http_retries = max_http_retries
+        self.base_backoff_s = base_backoff_s
+        self._sleep = sleep_fn or time.sleep
+        self._rng = rng or random.Random(0)
+        self.stats = LLMRunStats()
 
     def is_available(self) -> bool:
         """Return True when LLM mode is enabled and an API key is configured."""
@@ -58,16 +97,46 @@ class LLMClient:
         if self.cache is not None:
             cached = self.cache.get("llm", cache_key)
             if isinstance(cached, dict) and "parsed" in cached:
+                self.stats.cache_hits += 1
                 return cached["parsed"]
 
-        raw_text = self._dispatch_http(system_prompt, user_prompt)
+        t0 = time.monotonic()
+        raw_text, usage = self._dispatch_http_with_backoff(system_prompt, user_prompt)
+        self.stats.total_latency_s += time.monotonic() - t0
+        self.stats.input_tokens += usage[0]
+        self.stats.output_tokens += usage[1]
         parsed = _extract_json_object(raw_text)
 
         if self.cache is not None:
-            self.cache.set("llm", cache_key, {"parsed": parsed, "raw_text": raw_text})
+            self.cache.set(
+                "llm",
+                cache_key,
+                {
+                    "parsed": parsed,
+                    "raw_text": raw_text,
+                    "input_tokens": usage[0],
+                    "output_tokens": usage[1],
+                },
+            )
         return parsed
 
-    def _dispatch_http(self, system_prompt: str, user_prompt: str) -> str:
+    def _dispatch_http_with_backoff(
+        self, system_prompt: str, user_prompt: str
+    ) -> tuple[str, tuple[int, int]]:
+        last_exc: Exception | None = None
+        for attempt in range(self.max_http_retries + 1):
+            try:
+                return self._dispatch_http(system_prompt, user_prompt)
+            except _TransientHTTPError as exc:
+                last_exc = exc
+                if attempt >= self.max_http_retries:
+                    break
+                delay = self.base_backoff_s * (2 ** attempt) + self._rng.uniform(0.0, 0.5)
+                self.stats.retries_on_transient += 1
+                self._sleep(delay)
+        raise RuntimeError(redact_api_key(str(last_exc), self.config.api_key))
+
+    def _dispatch_http(self, system_prompt: str, user_prompt: str) -> tuple[str, tuple[int, int]]:
         provider = self.config.llm_provider.lower()
         if provider == "gemini":
             return self._call_gemini(system_prompt, user_prompt)
@@ -80,18 +149,30 @@ class LLMClient:
     def _post_json(self, url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        self.stats.http_calls += 1
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
+            detail = redact_api_key(
+                exc.read().decode("utf-8", errors="replace")[:300],
+                self.config.api_key,
+            )
+            msg = f"LLM HTTP {exc.code}: {detail}"
+            if exc.code in self.TRANSIENT_HTTP_CODES:
+                raise _TransientHTTPError(msg) from exc
+            raise RuntimeError(msg) from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"LLM network error: {exc.reason}") from exc
+            reason = redact_api_key(str(exc.reason), self.config.api_key)
+            raise RuntimeError(f"LLM network error: {reason}") from exc
 
-    def _call_gemini(self, system_prompt: str, user_prompt: str) -> str:
+    def _call_gemini(self, system_prompt: str, user_prompt: str) -> tuple[str, tuple[int, int]]:
         base = self.config.llm_base_url or "https://generativelanguage.googleapis.com/v1beta"
-        url = f"{base.rstrip('/')}/models/{self.config.llm_model}:generateContent?key={self.config.api_key}"
+        url = f"{base.rstrip('/')}/models/{self.config.llm_model}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.config.api_key,
+        }
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -100,12 +181,15 @@ class LLMClient:
                 "responseMimeType": "application/json",
             },
         }
-        data = self._post_json(url, {"Content-Type": "application/json"}, payload)
+        data = self._post_json(url, headers, payload)
         candidates = data.get("candidates") or []
         parts = candidates[0]["content"]["parts"]
-        return "".join(str(p.get("text", "")) for p in parts)
+        text = "".join(str(p.get("text", "")) for p in parts)
+        um = data.get("usageMetadata") or {}
+        usage = (int(um.get("promptTokenCount", 0)), int(um.get("candidatesTokenCount", 0)))
+        return text, usage
 
-    def _call_openai(self, system_prompt: str, user_prompt: str) -> str:
+    def _call_openai(self, system_prompt: str, user_prompt: str) -> tuple[str, tuple[int, int]]:
         base = self.config.llm_base_url or "https://api.openai.com/v1"
         url = f"{base.rstrip('/')}/chat/completions"
         headers = {
@@ -122,9 +206,12 @@ class LLMClient:
             ],
         }
         data = self._post_json(url, headers, payload)
-        return str(data["choices"][0]["message"]["content"])
+        text = str(data["choices"][0]["message"]["content"])
+        u = data.get("usage") or {}
+        usage = (int(u.get("prompt_tokens", 0)), int(u.get("completion_tokens", 0)))
+        return text, usage
 
-    def _call_anthropic(self, system_prompt: str, user_prompt: str) -> str:
+    def _call_anthropic(self, system_prompt: str, user_prompt: str) -> tuple[str, tuple[int, int]]:
         base = self.config.llm_base_url or "https://api.anthropic.com/v1"
         url = f"{base.rstrip('/')}/messages"
         headers = {
@@ -141,7 +228,14 @@ class LLMClient:
         }
         data = self._post_json(url, headers, payload)
         content_blocks = data.get("content") or []
-        return "".join(str(b.get("text", "")) for b in content_blocks if b.get("type") == "text")
+        text = "".join(str(b.get("text", "")) for b in content_blocks if b.get("type") == "text")
+        u = data.get("usage") or {}
+        usage = (int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0)))
+        return text, usage
+
+
+class _TransientHTTPError(RuntimeError):
+    """Internal marker for retryable 429/503 HTTP errors."""
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:

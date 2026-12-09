@@ -79,3 +79,9 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - **`code/tests/edge_cases.csv` (18 rows)**:
     - `status_accuracy`: **1.000** | `request_type_accuracy`: **0.944** | `product_area_accuracy`: **0.833** (+0.111) | `url_grounding_accuracy`: **1.000**
     - `escalation_precision`: **1.000** (`TP=12, FP=0`) | `escalation_recall`: **1.000** (`TP=12, FN=0`)
+
+## LLM Fix 1 — 429/503 Exponential Backoff, Input-Hash Cache & Key Redaction
+- **What changed**:
+  - `code/llm.py`: Added `LLMClient._dispatch_http_with_backoff` retrying HTTP `429`/`503` with exponential backoff + deterministic jitter, switched Gemini auth to the `x-goog-api-key` header, added `redact_api_key` across all HTTP/network errors, and tracked `LLMRunStats` (`http_calls`, `cache_hits`, `retries_on_transient`, `total_latency_s`, `input_tokens`, `output_tokens`).
+  - `code/tests/test_llm.py`: Added regression tests for 429/503 backoff+jitter, disk-cache hit on identical prompt hash, and API-key redaction in errors.
+- **Verification**: **25/25** unit tests pass; `--no-llm` metrics unchanged (`sample_support_tickets.csv`: status 1.000, type 1.000, area 0.700, URL 1.000; `edge_cases.csv`: status 1.000, type 0.944, area 0.833, URL 1.000).
