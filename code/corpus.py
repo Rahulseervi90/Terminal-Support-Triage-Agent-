@@ -12,15 +12,64 @@ from .models import CorpusChunk
 
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 HEADING_RE = re.compile(r"^(#{1,3})\s+(.+)$", re.MULTILINE)
+MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^\)]*\)")
+HTML_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s\)]+)\)")
+RAW_URL_RE = re.compile(r"https?://[^\s\)\]>\"']+", re.IGNORECASE)
+
+
+def _win_long(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name == "nt" and len(resolved) >= 240 and not resolved.startswith("\\\\?\\"):
+        return "\\\\?\\" + resolved
+    return resolved
 
 
 def safe_read_text(path: Path) -> str:
     """Read UTF-8 text safely, supporting Windows paths longer than MAX_PATH."""
-    resolved = str(path.resolve())
-    if os.name == "nt" and len(resolved) >= 240 and not resolved.startswith("\\\\?\\"):
-        resolved = "\\\\?\\" + resolved
-    with open(resolved, "r", encoding="utf-8", errors="replace") as handle:
+    with open(_win_long(path), "r", encoding="utf-8", errors="replace") as handle:
         return handle.read()
+
+
+def _iter_markdown_files(domain_dir: Path) -> list[Path]:
+    """Walk domain_dir safely on Windows even when nested file paths exceed MAX_PATH."""
+    root_str = _win_long(domain_dir)
+    if os.name == "nt" and not root_str.startswith("\\\\?\\"):
+        root_str = "\\\\?\\" + root_str
+    discovered: list[Path] = []
+    for dirpath, _, filenames in os.walk(root_str):
+        clean_dir = dirpath[4:] if dirpath.startswith("\\\\?\\") else dirpath
+        for fname in filenames:
+            if not fname.lower().endswith(".md") or fname.lower() == "index.md":
+                continue
+            discovered.append(Path(clean_dir) / fname)
+    return discovered
+
+
+def clean_markdown_text(text: str) -> tuple[str, tuple[str, ...]]:
+    """Strip markdown/HTML images, normalize markdown links, and extract valid non-image URLs."""
+    no_images = MARKDOWN_IMAGE_RE.sub("", text or "")
+    no_images = HTML_IMAGE_RE.sub("", no_images)
+    extracted: list[str] = []
+
+    def _replace_link(match: re.Match[str]) -> str:
+        label = match.group(1).strip()
+        url = match.group(2).strip().rstrip(".,;:!?")
+        if url:
+            extracted.append(url.rstrip("/"))
+        if not label or label == url:
+            return url
+        return f"{label} ({url})"
+
+    normalized = MARKDOWN_LINK_RE.sub(_replace_link, no_images)
+    for raw in RAW_URL_RE.findall(normalized):
+        cleaned = raw.rstrip(".,;:!?").rstrip("/")
+        if cleaned and cleaned not in extracted:
+            extracted.append(cleaned)
+
+    # Collapse excess blank lines created by stripped images
+    normalized = re.sub(r"\n{3,}", "\n\n", normalized).strip()
+    return normalized, tuple(dict.fromkeys(extracted))
 
 
 def _to_snake_case(value: str) -> str:
@@ -173,6 +222,7 @@ def load_corpus_chunks(
     cache: DiskCache | None = None,
 ) -> tuple[list[CorpusChunk], set[str]]:
     """Load, parse, and deterministically chunk all corpus documents under data_dir."""
+    data_dir = data_dir.resolve()
     domains = ("claude", "hackerrank", "visa")
     file_entries: list[tuple[str, Path, str]] = []
 
@@ -181,7 +231,7 @@ def load_corpus_chunks(
         if not domain_dir.is_dir():
             continue
         files = sorted(
-            (p for p in domain_dir.rglob("*.md") if p.name.lower() != "index.md"),
+            _iter_markdown_files(domain_dir),
             key=lambda p: p.relative_to(data_dir).as_posix(),
         )
         for file_path in files:
@@ -190,6 +240,7 @@ def load_corpus_chunks(
 
     fingerprint = stable_hash(
         {
+            "schema_version": 3,
             "files": [rel for _, _, rel in file_entries],
             "max_chunk_chars": max_chunk_chars,
             "chunk_overlap_chars": chunk_overlap_chars,
@@ -211,6 +262,7 @@ def load_corpus_chunks(
                     breadcrumbs=tuple(c["breadcrumbs"]),
                     section_heading=c["section_heading"],
                     text=c["text"],
+                    inline_urls=tuple(c.get("inline_urls", ())),
                 )
                 for c in cached["chunks"]
             ]
@@ -233,8 +285,9 @@ def load_corpus_chunks(
         raw_bc = meta.get("breadcrumbs")
         breadcrumbs = tuple(str(x) for x in raw_bc) if isinstance(raw_bc, list) else ()
 
-        # Clean markdown metadata banner line (_Last updated: ..._)
+        # Clean markdown metadata banner line (_Last updated: ..._) and inline images
         cleaned_body = re.sub(r"^_Last (?:updated|modified):.*?_\s*\n?", "", body.strip(), flags=re.MULTILINE)
+        cleaned_body, doc_inline_urls = clean_markdown_text(cleaned_body)
         sections = _split_sections(cleaned_body, title)
         if not sections:
             sections = [(title, title)]
@@ -244,6 +297,8 @@ def load_corpus_chunks(
             for window in _window_text(sec_text, max_chunk_chars, chunk_overlap_chars):
                 chunk_id = f"{domain}:{rel_posix}#{chunk_counter}"
                 chunk_counter += 1
+                _, window_urls = clean_markdown_text(window)
+                combined_inline = tuple(dict.fromkeys([*window_urls, *doc_inline_urls])) if not window_urls else window_urls
                 chunks.append(
                     CorpusChunk(
                         chunk_id=chunk_id,
@@ -256,6 +311,7 @@ def load_corpus_chunks(
                         breadcrumbs=breadcrumbs,
                         section_heading=heading,
                         text=window,
+                        inline_urls=combined_inline,
                     )
                 )
 
@@ -277,6 +333,7 @@ def load_corpus_chunks(
                         "breadcrumbs": list(c.breadcrumbs),
                         "section_heading": c.section_heading,
                         "text": c.text,
+                        "inline_urls": list(c.inline_urls),
                     }
                     for c in chunks
                 ],
@@ -287,11 +344,14 @@ def load_corpus_chunks(
 
 
 def corpus_url_set(chunks: Iterable[CorpusChunk]) -> set[str]:
-    """Return set of all valid canonical URLs in the corpus."""
+    """Return corpus-wide URL index: article source/final URLs plus non-image inline URLs."""
     urls: set[str] = set()
     for c in chunks:
         if c.source_url:
             urls.add(c.source_url.rstrip("/"))
         if c.final_url:
             urls.add(c.final_url.rstrip("/"))
+        for u in c.inline_urls:
+            if u:
+                urls.add(u.rstrip("/"))
     return urls

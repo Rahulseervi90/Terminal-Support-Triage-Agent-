@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from code.config import TriageConfig
+from code.llm import truncate_at_sentence_boundary
 from code.models import CorpusChunk, RetrievedChunk, TicketInput, TriageDecision, validate_decision
 from code.triage import SupportTriageAgent
 
@@ -69,6 +70,46 @@ class TestSchemaAndGrounding(unittest.TestCase):
         )
         errs = validate_decision(decision, self.allowed_areas, [self.chunk])
         self.assertTrue(any("Unverified URL" in e for e in errs))
+
+    def test_inline_link_allowed_if_in_corpus_urls_while_cited_urls_must_be_retrieved(self) -> None:
+        corpus_urls = {
+            self.chunk.chunk.source_url,
+            "https://claude.ai/recents",
+        }
+        # Inline link in corpus_urls is allowed, and cited_url is from retrieved chunk
+        ok_decision = TriageDecision(
+            status="replied",
+            product_area="conversation_management",
+            response="Open https://claude.ai/recents and delete the chat.",
+            justification="Grounded in retrieved doc.",
+            request_type="product_issue",
+            cited_urls=[self.chunk.chunk.source_url],
+        )
+        self.assertEqual(
+            validate_decision(ok_decision, self.allowed_areas, [self.chunk], corpus_urls=corpus_urls),
+            [],
+        )
+
+        # cited_urls cannot cite a doc that wasn't retrieved even if it's in corpus_urls
+        bad_cite = TriageDecision(
+            status="replied",
+            product_area="conversation_management",
+            response="Open https://claude.ai/recents and delete the chat.",
+            justification="Grounded.",
+            request_type="product_issue",
+            cited_urls=["https://claude.ai/recents"],
+        )
+        errs = validate_decision(bad_cite, self.allowed_areas, [self.chunk], corpus_urls=corpus_urls)
+        self.assertTrue(any("Unverified cited_url" in e for e in errs))
+
+    def test_sentence_boundary_truncation_never_splits_url(self) -> None:
+        text = (
+            "First complete sentence here. "
+            "See https://support.hackerrank.com/articles/4811403281-adding-extra-time-for-candidates for details."
+        )
+        truncated = truncate_at_sentence_boundary(text, max_chars=75)
+        self.assertEqual(truncated, "First complete sentence here.")
+        self.assertNotIn("https://support.hackerrank.com/articles/48", truncated)
 
     def test_llm_retries_once_then_falls_back_to_escalated(self) -> None:
         cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)

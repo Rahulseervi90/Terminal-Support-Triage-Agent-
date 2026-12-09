@@ -73,6 +73,11 @@ class TestCorpusAndRetrieval(unittest.TestCase):
         self.assertTrue(res_visa.chunks)
         self.assertTrue(any("cheque" in rc.chunk.rel_path.lower() for rc in res_visa.chunks))
 
+    def test_markdown_images_stripped_and_corpus_url_index_includes_inline_links(self) -> None:
+        self.assertFalse(any("assets.usepylon.com" in c.text for c in self.chunks))
+        urls = corpus_url_set(self.chunks)
+        self.assertIn("https://claude.ai/recents", urls)
+
 
 if __name__ == "__main__":
     unittest.main()

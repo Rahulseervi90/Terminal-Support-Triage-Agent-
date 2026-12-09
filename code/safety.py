@@ -64,7 +64,7 @@ ACCOUNT_ACCESS_PATTERNS = (
 )
 
 ASSESSMENT_INTEGRITY_PATTERNS = (
-    re.compile(r"\b(?:cheating|plagiaris[ms]|proctoring\s+violation|integrity\s+flag)\b", re.I),
+    re.compile(r"\b(?:cheat(?:ing|ed)?|plagiaris[ms]|proctoring\s+violations?|integrity\s+flags?)\b", re.I),
     re.compile(r"\b(?:leaked|stolen)\s+(?:test|assessment|questions?)\b", re.I),
     re.compile(r"\bsuspicious\s+candidate\b|\bcopy[- ]?pasted?\s+solution\b", re.I),
 )

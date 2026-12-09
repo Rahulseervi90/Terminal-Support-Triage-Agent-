@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import Any
@@ -172,6 +173,41 @@ def _format_citation(chunk: RetrievedChunk) -> str:
     return f"{c.title} ({c.rel_path})"
 
 
+def truncate_at_sentence_boundary(text: str, max_chars: int = 450) -> str:
+    """Truncate text cleanly at a sentence or whitespace boundary without cutting URLs."""
+    normalized = " ".join((text or "").split())
+    if len(normalized) <= max_chars:
+        return normalized
+
+    # Find URL spans so we never split inside a URL
+    url_spans = [(m.start(), m.end()) for m in re.finditer(r"https?://\S+", normalized)]
+
+    def _inside_url(pos: int) -> bool:
+        return any(start < pos < end for start, end in url_spans)
+
+    # Prefer last sentence-ending punctuation before max_chars (at least 25% into snippet)
+    min_cut = min(25, max(10, int(max_chars * 0.25)))
+    best_sentence = -1
+    for m in re.finditer(r"[.!?](?=\s|$)", normalized[: max_chars + 1]):
+        cut = m.end()
+        if cut >= min_cut and not _inside_url(cut):
+            best_sentence = cut
+
+    if best_sentence != -1:
+        return normalized[:best_sentence].strip()
+
+    # Fall back to whitespace boundary before max_chars outside any URL
+    cut = max_chars
+    for start, end in url_spans:
+        if start < cut < end:
+            cut = start
+            break
+    space_idx = normalized.rfind(" ", 0, cut)
+    if space_idx > 0:
+        return normalized[:space_idx].rstrip(" ,;:-") + "..."
+    return normalized[:cut].rstrip() + "..."
+
+
 def build_fallback_decision(
     ticket: TicketInput,
     retrieved: list[RetrievedChunk],
@@ -205,7 +241,7 @@ def build_fallback_decision(
         reasons_str = ", ".join(risk.risk_reasons)
         if risk.is_multi_request and has_confident_hit and top_chunk is not None:
             cite = _format_citation(top_chunk)
-            excerpt = top_chunk.chunk.text.strip().splitlines()[0][:320]
+            excerpt = truncate_at_sentence_boundary(top_chunk.chunk.text, max_chars=320)
             response = (
                 f"Regarding the documented part of your request, based on {cite}: {excerpt}\n\n"
                 "Because your ticket also involves a sensitive or high-risk matter that requires "
@@ -287,7 +323,7 @@ def build_fallback_decision(
     cited_urls: list[str] = []
     cited_paths: list[str] = []
     for rc in used_chunks:
-        snippet = " ".join(rc.chunk.text.strip().split())[:450]
+        snippet = truncate_at_sentence_boundary(rc.chunk.text, max_chars=450)
         bullets.append(f"- {snippet} [Source: {_format_citation(rc)}]")
         if rc.chunk.source_url:
             cited_urls.append(rc.chunk.source_url)

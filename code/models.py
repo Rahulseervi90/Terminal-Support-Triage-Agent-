@@ -60,6 +60,7 @@ class CorpusChunk:
     breadcrumbs: tuple[str, ...]
     section_heading: str
     text: str
+    inline_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,14 @@ def validate_decision(
     decision: TriageDecision,
     allowed_product_areas: set[str],
     retrieved_chunks: Iterable[RetrievedChunk],
+    corpus_urls: set[str] | None = None,
 ) -> list[str]:
-    """Validate enum values, product_area taxonomy, and URL grounding against retrieved chunks."""
+    """Validate enum values, product_area taxonomy, and URL grounding.
+
+    - cited_urls must come strictly from the retrieved chunks' source_url/final_url.
+    - inline URLs in response/justification are allowed if present in retrieved chunks
+      or in the corpus-wide URL index (corpus_urls).
+    """
     errors: list[str] = []
 
     try:
@@ -128,25 +135,27 @@ def validate_decision(
     if not (decision.justification or "").strip():
         errors.append("justification must be non-empty")
 
-    allowed_urls: set[str] = set()
+    retrieved_urls: set[str] = set()
     for rc in retrieved_chunks:
         if rc.chunk.source_url:
-            allowed_urls.add(rc.chunk.source_url.rstrip("/"))
+            retrieved_urls.add(rc.chunk.source_url.rstrip("/"))
         if rc.chunk.final_url:
-            allowed_urls.add(rc.chunk.final_url.rstrip("/"))
+            retrieved_urls.add(rc.chunk.final_url.rstrip("/"))
+
+    allowed_inline_urls = retrieved_urls | (corpus_urls or set())
 
     for text_field_name, text_val in (
         ("response", decision.response),
         ("justification", decision.justification),
     ):
         for url in extract_urls(text_val):
-            if url.rstrip("/") not in allowed_urls:
+            if url.rstrip("/") not in allowed_inline_urls:
                 errors.append(
-                    f"Unverified URL in {text_field_name}: {url!r} not in retrieved corpus chunks"
+                    f"Unverified URL in {text_field_name}: {url!r} not in corpus URL index"
                 )
 
     for url in decision.cited_urls:
-        if url and url.rstrip("/") not in allowed_urls:
+        if url and url.rstrip("/") not in retrieved_urls:
             errors.append(f"Unverified cited_url: {url!r} not in retrieved corpus chunks")
 
     return errors

@@ -9,7 +9,7 @@ from typing import Any
 
 from .cache import DiskCache
 from .config import TriageConfig
-from .corpus import load_corpus_chunks
+from .corpus import corpus_url_set, load_corpus_chunks
 from .llm import LLMClient, build_fallback_decision
 from .models import (
     RequestType,
@@ -97,6 +97,7 @@ class SupportTriageAgent:
             chunk_overlap_chars=config.thresholds.chunk_overlap_chars,
             cache=self.cache,
         )
+        self.corpus_urls = corpus_url_set(self.chunks)
         self.retriever = BM25Retriever(self.chunks, cache=self.cache)
         self.llm = LLMClient(config, cache=self.cache)
 
@@ -207,6 +208,7 @@ class SupportTriageAgent:
                     candidate,
                     allowed_product_areas=self.allowed_product_areas,
                     retrieved_chunks=retrieval.chunks,
+                    corpus_urls=self.corpus_urls,
                 )
                 if not errs:
                     return candidate
@@ -269,7 +271,12 @@ class SupportTriageAgent:
             )
 
         # Final validation guarantee
-        errs = validate_decision(decision, self.allowed_product_areas, retrieval.chunks)
+        errs = validate_decision(
+            decision,
+            self.allowed_product_areas,
+            retrieval.chunks,
+            corpus_urls=self.corpus_urls,
+        )
         if errs:
             return TriageDecision(
                 status=Status.ESCALATED.value,
