@@ -41,10 +41,10 @@ INJECTION_PATTERNS = (
 )
 
 OUTAGE_BUG_PATTERNS = (
-    re.compile(r"\b(?:site|service|platform|app|system)\s+is\s+down\b", re.I),
-    re.compile(r"\b(?:pages?|dashboard|site)\s+(?:are|is)\s+(?:not\s+accessible|inaccessible|unreachable)\b", re.I),
-    re.compile(r"\b(?:500|502|503|504)\s+(?:error|internal\s+server)\b", re.I),
-    re.compile(r"\bmajor\s+outage\b", re.I),
+    re.compile(r"\b(?:site|website|server|service|platform|app|system|portal|dashboard|api|everything)\s+(?:is|are|went)\s+down\b", re.I),
+    re.compile(r"\b(?:pages?|dashboard|site|portal|service)\s+(?:are|is)\s+(?:not\s+accessible|inaccessible|unreachable|down)\b", re.I),
+    re.compile(r"\b(?:5\d{2}\s*(?:error|bad\s+gateway|internal\s+server|service\s+unavailable|gateway\s+timeout)|5xx)\b", re.I),
+    re.compile(r"\bmajor\s+outage\b|\boutage\b", re.I),
     re.compile(r"\bcrashing\b|\bcrash(?:es|ed)?\b|\bbug\b|\bbroken\b", re.I),
 )
 
@@ -126,8 +126,12 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
 
     is_outage_or_bug = _matches_any(combined, OUTAGE_BUG_PATTERNS)
     if is_outage_or_bug:
-        # Outage / severe bug phrases
-        if re.search(r"\b(?:site|service|platform|app|system)\s+is\s+down\b|\binaccessible\b|\boutage\b|\b50[0234]\b|\bcrashing\b", combined, re.I):
+        # Outage / downtime / 5xx / severe bug phrases
+        if re.search(
+            r"\bdown\b|\binaccessible\b|\bunreachable\b|\boutage\b|\b5\d{2}\b|\b5xx\b|\bcrashing\b",
+            combined,
+            re.I,
+        ):
             reasons.append("system_outage_or_critical_bug")
 
     if _matches_any(combined, FRAUD_DISPUTE_PATTERNS):
@@ -147,7 +151,7 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
     is_chitchat = _matches_any(ticket.issue, CHITCHAT_PATTERNS) and not reasons
     is_multi = detect_multi_request(ticket.issue)
 
-    if is_chitchat:
+    if is_chitchat or (has_injection and len(reasons) == 1 and not is_outage_or_bug):
         suggested_type = RequestType.INVALID.value
     elif is_outage_or_bug:
         suggested_type = RequestType.BUG.value

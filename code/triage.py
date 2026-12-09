@@ -309,6 +309,12 @@ class SupportTriageAgent:
             or not coverage_ok
         )
 
+        # Deterministic bug classification for outage / down / 5xx signals
+        if risk.suggested_request_type == RequestType.BUG.value and (
+            "system_outage_or_critical_bug" in risk.risk_reasons
+        ):
+            decision.request_type = RequestType.BUG.value
+
         # High-risk or prompt-injection tickets MUST escalate
         if risk.is_high_risk and decision.status != Status.ESCALATED.value:
             decision.status = Status.ESCALATED.value

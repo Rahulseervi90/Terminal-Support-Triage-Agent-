@@ -108,6 +108,33 @@ class TestEscalationRules(unittest.TestCase):
         self.assertEqual(res_triv.request_type, "invalid")
         self.assertEqual(res_triv.product_area, "")
 
+    def test_outage_down_or_5xx_forces_request_type_bug_even_over_llm(self) -> None:
+        from unittest.mock import patch
+
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        llm_agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=20,
+            issue="The service is returning 5xx errors and the dashboard is down.",
+            subject="5xx outage",
+            company="None",
+        )
+        wrong_type_payload = {
+            "status": "escalated",
+            "product_area": "",
+            "response": "Escalating this outage.",
+            "justification": "Outage detected.",
+            "request_type": "product_issue",
+            "cited_chunk_ids": [],
+        }
+        with patch.object(llm_agent.llm, "complete_json", return_value=wrong_type_payload):
+            res = llm_agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(res.status, "escalated")
+        self.assertEqual(res.request_type, "bug")
+
 
 if __name__ == "__main__":
     unittest.main()

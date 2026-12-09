@@ -91,3 +91,10 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/llm.py`, `code/triage.py`: Removed URL copying from the LLM prompt/JSON contract. `<corpus_context>` exposes `chunk_id` without raw URLs; the LLM returns `cited_chunk_ids`, and Python deterministically validates and maps each `chunk_id` to its `source_url` and `rel_path` (`Sources: ...`).
   - `code/tests/test_schema.py`, `code/tests/test_injection.py`: Updated schema tests to verify `cited_chunk_ids` mapping and invalid-`chunk_id` retry->escalate fallback.
 - **Verification**: **26/26** unit tests pass; `--no-llm` metrics unchanged.
+
+## LLM Fix 3 — Harmless `invalid` vs Unsupported Escalation & Deterministic `bug` Rule
+- **What changed**:
+  - `code/llm.py`: Updated `SYSTEM_PROMPT` to distinguish harmless out-of-scope/chitchat (`replied` + `invalid`) from genuine unsupported support questions (`escalated`), and require `request_type="bug"` for outages/5xx errors.
+  - `code/safety.py`, `code/triage.py`: Broadened deterministic outage/`down`/`5xx` pattern matching (`OUTAGE_BUG_PATTERNS`), classified pure prompt injections as `invalid`, and enforced `request_type="bug"` in `_enforce_safety_invariants` when the outage/down/5xx rule triggers.
+  - `code/tests/test_escalation.py`, `code/tests/test_schema.py`: Added regression tests for deterministic `bug` override over LLM output and harmless `invalid` replies without citations.
+- **Verification**: **28/28** unit tests pass; `--no-llm` `edge_cases.csv` `request_type_accuracy` **0.944 → 1.000** (`status=1.000, area=0.833, url=1.000, esc_P=1.000, esc_R=1.000`); `sample_support_tickets.csv` unchanged (`status=1.000, type=1.000, area=0.700, url=1.000`).

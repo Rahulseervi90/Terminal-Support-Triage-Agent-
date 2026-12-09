@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from code.config import TriageConfig
-from code.llm import truncate_at_sentence_boundary
+from code.llm import SYSTEM_PROMPT, truncate_at_sentence_boundary
 from code.models import CorpusChunk, RetrievedChunk, TicketInput, TriageDecision, validate_decision
 from code.triage import SupportTriageAgent
 
@@ -176,6 +176,33 @@ class TestSchemaAndGrounding(unittest.TestCase):
         self.assertEqual(result.status, "replied")
         self.assertIn(top_chunk.source_url, result.cited_urls)
         self.assertIn(top_chunk.source_url, result.response)
+
+    def test_harmless_out_of_scope_invalid_can_reply_without_citations(self) -> None:
+        self.assertIn("invalid", SYSTEM_PROMPT)
+        cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
+        object.__setattr__(cfg, "api_key", "dummy-test-key")
+        object.__setattr__(cfg, "no_llm", False)
+        agent = SupportTriageAgent(cfg)
+
+        ticket = TicketInput(
+            row_index=3,
+            issue="What is the capital of Peru?",
+            subject="Trivia",
+            company="None",
+        )
+        llm_payload = {
+            "status": "replied",
+            "product_area": "",
+            "response": "I'm sorry, this question is outside the scope of HackerRank, Claude, and Visa support.",
+            "justification": "Harmless out-of-scope trivia.",
+            "request_type": "invalid",
+            "cited_chunk_ids": [],
+        }
+        with patch.object(agent.llm, "complete_json", return_value=llm_payload):
+            result = agent.triage_ticket(ticket, debug_dir=None)
+        self.assertEqual(result.status, "replied")
+        self.assertEqual(result.request_type, "invalid")
+        self.assertEqual(result.product_area, "")
 
     def test_llm_error_urls_are_sanitized_from_fallback_justification(self) -> None:
         cfg = TriageConfig.from_env(repo_root=REPO_ROOT, no_llm=False)
