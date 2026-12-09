@@ -217,13 +217,23 @@ def build_fallback_decision(
     min_score: float,
     min_overlap: int,
     escalate_feature_requests: bool = True,
+    query_coverage: float = 1.0,
+    min_coverage: float = 0.45,
+    strong_score_override: float = 18.0,
+    ambiguous_in_scope_score: float = 22.0,
 ) -> TriageDecision:
     """Deterministic no-LLM fallback using retrieval confidence, corpus citations, and safety gates."""
     top_chunk = retrieved[0] if retrieved else None
+    coverage_ok = bool(
+        query_coverage >= min_coverage
+        or top_score >= strong_score_override
+        or (top_chunk is not None and top_chunk.token_overlap >= 4)
+    )
     has_confident_hit = bool(
         top_chunk is not None
         and top_score >= min_score
         and top_chunk.token_overlap >= min_overlap
+        and coverage_ok
     )
     # product_area is populated only when both domain and category are clearly established
     area = (
@@ -297,8 +307,23 @@ def build_fallback_decision(
             request_type=RequestType.FEATURE_REQUEST.value,
         )
 
-    # 4. Unclear domain when Company is None and retrieval is weak -> out-of-scope invalid vs escalate
-    if ticket.normalized_company is None and inferred_domain is None and not has_confident_hit:
+    # 4. Unclear domain when Company is None -> escalate if high cross-domain support signal, else invalid out-of-scope
+    if ticket.normalized_company is None and inferred_domain is None:
+        if top_score >= ambiguous_in_scope_score and query_coverage >= 0.6:
+            return TriageDecision(
+                status=Status.ESCALATED.value,
+                product_area="",
+                response=(
+                    "Your question matches documentation across multiple products, and the product "
+                    "was not specified. I'm escalating this to a human specialist to confirm the "
+                    "right product and assist you."
+                ),
+                justification=(
+                    f"Company is None with strong cross-domain match (top_score={top_score:.2f}, "
+                    f"coverage={query_coverage:.2f}) but low domain margin; escalated for routing."
+                ),
+                request_type=risk.suggested_request_type,
+            )
         return TriageDecision(
             status=Status.REPLIED.value,
             product_area="",
@@ -306,7 +331,10 @@ def build_fallback_decision(
                 "I'm sorry, this request appears outside the scope of the HackerRank, Claude, and "
                 "Visa support documentation available to me."
             ),
-            justification="Company is None and no corpus domain matched with sufficient confidence; marked invalid/out-of-scope.",
+            justification=(
+                f"Company is None and no corpus domain matched with sufficient margin/score "
+                f"(top_score={top_score:.2f}, coverage={query_coverage:.2f}); marked invalid/out-of-scope."
+            ),
             request_type=RequestType.INVALID.value,
         )
 

@@ -50,3 +50,23 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
     - `url_grounding_accuracy`: **1.000** (unchanged)
     - `escalation_precision`: **1.000 → 0.923** (`TP=12, FP=1`; row 4 awaits step `(c)` `Company=None` gating)
     - `escalation_recall`: **0.917 → 1.000** (+0.083; `TP=12, FN=0`)
+
+## Iteration (c) — Score-Distribution `Company=None` & Query-Coverage Gating
+- **What changed**:
+  - Measured BM25 score and query-coverage distribution across in-domain vs out-of-scope `Company=None` queries (`OOS` queries clustered at `top_score <= 15.37` and `score_margin <= 4.02`, whereas clear cross-domain support queries scored `>= 26.0` with `margin >= 14.4`, and long multi-sentence tickets scored `21.55–99.66` with `token_overlap >= 4`).
+  - `code/config.py`, `code/retriever.py`, `code/safety.py`, `code/llm.py`, `code/triage.py`: Added `query_coverage`, set `min_retrieval_score=8.0`, `min_domain_inference_score=18.0`, `min_domain_margin=5.0`, `min_query_coverage=0.45`, `strong_score_override=18.0`, and `ambiguous_in_scope_score=22.0`. Unresolved `Company=None` queries route to `replied`/`invalid` (`product_area=""`) unless high-risk or strong cross-domain ambiguous (`escalated`).
+  - `code/tests/test_escalation.py`: Added regression test for ambiguous cross-domain vs out-of-scope trivia; all 20 unit tests pass.
+- **Metric impact (`--no-llm`)**:
+  - **`support_tickets/sample_support_tickets.csv` (10 rows)**:
+    - `status_accuracy`: **1.000**
+    - `request_type_accuracy`: **0.900 → 1.000** (+0.100)
+    - `product_area_accuracy`: **0.600 → 0.700** (+0.100)
+    - `url_grounding_accuracy`: **1.000**
+    - `escalation_precision`: **1.000** (`TP=1, FP=0`) | `escalation_recall`: **1.000** (`TP=1, FN=0`)
+  - **`code/tests/edge_cases.csv` (18 rows)**:
+    - `status_accuracy`: **0.944 → 1.000** (+0.056)
+    - `request_type_accuracy`: **0.944 → 1.000** (+0.056)
+    - `product_area_accuracy`: **0.667 → 0.722** (+0.055)
+    - `url_grounding_accuracy`: **1.000**
+    - `escalation_precision`: **0.923 → 1.000** (+0.077; `TP=12, FP=0`)
+    - `escalation_recall`: **1.000** (`TP=12, FN=0`)

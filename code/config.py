@@ -32,10 +32,13 @@ def load_dotenv(env_path: Path) -> None:
 class EscalationThresholds:
     """Configurable thresholds governing retrieval confidence and safety escalation."""
 
-    min_retrieval_score: float = 3.0
+    min_retrieval_score: float = 8.0
     min_token_overlap: int = 2
-    min_domain_inference_score: float = 3.5
-    min_domain_margin: float = 1.25
+    min_query_coverage: float = 0.45
+    strong_score_override: float = 18.0
+    min_domain_inference_score: float = 18.0
+    min_domain_margin: float = 5.0
+    ambiguous_in_scope_score: float = 22.0
     max_chunk_chars: int = 1200
     chunk_overlap_chars: int = 180
     top_k: int = 5
@@ -89,12 +92,14 @@ class TriageConfig:
         escalate_feature_requests = esc_features_raw not in {"0", "false", "no"}
 
         thresholds = EscalationThresholds(
-            min_retrieval_score=float(os.environ.get("MIN_RETRIEVAL_SCORE", "3.0")),
+            min_retrieval_score=float(os.environ.get("MIN_RETRIEVAL_SCORE", "8.0")),
             min_token_overlap=int(os.environ.get("MIN_TOKEN_OVERLAP", "2")),
+            min_query_coverage=float(os.environ.get("MIN_QUERY_COVERAGE", "0.45")),
             min_domain_inference_score=float(
-                os.environ.get("MIN_DOMAIN_INFERENCE_SCORE", "3.5")
+                os.environ.get("MIN_DOMAIN_INFERENCE_SCORE", "18.0")
             ),
-            min_domain_margin=float(os.environ.get("MIN_DOMAIN_MARGIN", "1.25")),
+            min_domain_margin=float(os.environ.get("MIN_DOMAIN_MARGIN", "5.0")),
+            ambiguous_in_scope_score=float(os.environ.get("AMBIGUOUS_IN_SCOPE_SCORE", "22.0")),
             top_k=int(os.environ.get("RETRIEVAL_TOP_K", "5")),
             escalate_feature_requests=escalate_feature_requests,
         )

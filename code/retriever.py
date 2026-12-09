@@ -40,6 +40,7 @@ class RetrievalResult:
     domain_scores: dict[str, float]
     top_score: float
     score_margin: float
+    query_coverage: float = 0.0
 
 
 class BM25Retriever:
@@ -186,6 +187,12 @@ class BM25Retriever:
                 break
 
         top_score = results[0].score if results else 0.0
+        unique_q_terms = len(set(query_terms))
+        query_coverage = (
+            round(results[0].token_overlap / unique_q_terms, 4)
+            if results and unique_q_terms > 0
+            else 0.0
+        )
         sorted_domains = sorted(best_per_domain.items(), key=lambda x: (-x[1], x[0]))
         inferred_domain = domain
         score_margin = 0.0
@@ -203,4 +210,5 @@ class BM25Retriever:
             domain_scores={k: round(v, 4) for k, v in best_per_domain.items()},
             top_score=round(top_score, 4),
             score_margin=score_margin,
+            query_coverage=query_coverage,
         )

@@ -130,6 +130,8 @@ class SupportTriageAgent:
                 cross_retrieval.domain_scores,
                 min_score=self.config.thresholds.min_domain_inference_score,
                 min_margin=self.config.thresholds.min_domain_margin,
+                query_coverage=cross_retrieval.query_coverage,
+                min_coverage=self.config.thresholds.min_query_coverage,
             )
             if inferred_domain:
                 retrieval = self.retriever.retrieve(
@@ -154,6 +156,10 @@ class SupportTriageAgent:
                 min_score=self.config.thresholds.min_retrieval_score,
                 min_overlap=self.config.thresholds.min_token_overlap,
                 escalate_feature_requests=self.config.thresholds.escalate_feature_requests,
+                query_coverage=retrieval.query_coverage,
+                min_coverage=self.config.thresholds.min_query_coverage,
+                strong_score_override=self.config.thresholds.strong_score_override,
+                ambiguous_in_scope_score=self.config.thresholds.ambiguous_in_scope_score,
             )
         else:
             mode_used = f"llm:{self.config.llm_provider}"
@@ -244,10 +250,16 @@ class SupportTriageAgent:
     ) -> TriageDecision:
         """Apply deterministic safety overrides regardless of LLM output."""
         top_chunk = retrieval.chunks[0] if retrieval.chunks else None
+        coverage_ok = bool(
+            retrieval.query_coverage >= self.config.thresholds.min_query_coverage
+            or retrieval.top_score >= self.config.thresholds.strong_score_override
+            or (top_chunk is not None and top_chunk.token_overlap >= 4)
+        )
         low_conf = (
             top_chunk is None
             or retrieval.top_score < self.config.thresholds.min_retrieval_score
             or top_chunk.token_overlap < self.config.thresholds.min_token_overlap
+            or not coverage_ok
         )
 
         # High-risk or prompt-injection tickets MUST escalate

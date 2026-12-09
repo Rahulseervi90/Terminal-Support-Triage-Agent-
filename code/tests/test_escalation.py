@@ -86,6 +86,28 @@ class TestEscalationRules(unittest.TestCase):
         self.assertEqual(res.status, "escalated")
         self.assertEqual(res.product_area, "")
 
+    def test_company_none_ambiguous_cross_domain_escalates_while_trivia_is_invalid(self) -> None:
+        ambiguous = TicketInput(
+            row_index=14,
+            issue="How do I set up single sign on SAML?",
+            subject="SSO question",
+            company="None",
+        )
+        res_amb = self.agent.triage_ticket(ambiguous, debug_dir=None)
+        self.assertEqual(res_amb.status, "escalated")
+        self.assertEqual(res_amb.product_area, "")
+
+        trivia = TicketInput(
+            row_index=15,
+            issue="What is the boiling point of liquid nitrogen in Kelvin?",
+            subject="Science",
+            company="None",
+        )
+        res_triv = self.agent.triage_ticket(trivia, debug_dir=None)
+        self.assertEqual(res_triv.status, "replied")
+        self.assertEqual(res_triv.request_type, "invalid")
+        self.assertEqual(res_triv.product_area, "")
+
 
 if __name__ == "__main__":
     unittest.main()

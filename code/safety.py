@@ -171,6 +171,8 @@ def infer_domain_from_text_and_scores(
     domain_scores: dict[str, float],
     min_score: float,
     min_margin: float,
+    query_coverage: float = 1.0,
+    min_coverage: float = 0.45,
 ) -> tuple[str | None, str]:
     """Infer domain for Company=None using explicit text signals and retrieval margins."""
     explicit = ticket.normalized_company
@@ -192,7 +194,7 @@ def infer_domain_from_text_and_scores(
     second_score = ranked[1][1] if len(ranked) > 1 else 0.0
     margin = best_score - second_score
 
-    if best_score >= min_score and margin >= min_margin:
-        return best_domain, f"retrieval_margin({best_score:.2f}-{second_score:.2f})"
+    if best_score >= min_score and margin >= min_margin and (query_coverage >= min_coverage or best_score >= 22.0):
+        return best_domain, f"retrieval_margin({best_score:.2f}-{second_score:.2f},cov={query_coverage:.2f})"
 
-    return None, f"ambiguous_domain(best={best_domain}:{best_score:.2f},margin={margin:.2f})"
+    return None, f"ambiguous_or_low(best={best_domain}:{best_score:.2f},margin={margin:.2f},cov={query_coverage:.2f})"
