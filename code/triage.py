@@ -1,0 +1,329 @@
+"""Core triage orchestration, validation/retry-once loop, and per-ticket debug tracing."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from .cache import DiskCache
+from .config import TriageConfig
+from .corpus import load_corpus_chunks
+from .llm import LLMClient, build_fallback_decision
+from .models import (
+    RequestType,
+    RetrievedChunk,
+    Status,
+    TicketInput,
+    TriageDecision,
+    validate_decision,
+)
+from .retriever import BM25Retriever, RetrievalResult
+from .safety import RiskAssessment, assess_risk, format_untrusted_ticket, infer_domain_from_text_and_scores
+
+
+def _format_corpus_context(chunks: list[RetrievedChunk]) -> str:
+    if not chunks:
+        return "<corpus_context>\n(No relevant chunks retrieved)\n</corpus_context>"
+    lines = ["<corpus_context>"]
+    for idx, rc in enumerate(chunks, start=1):
+        c = rc.chunk
+        lines.append(
+            f"[Doc {idx}] domain={c.domain} product_area={c.product_area} "
+            f"title={c.title!r} url={c.source_url or c.rel_path} score={rc.score:.2f}"
+        )
+        lines.append(c.text.strip())
+        lines.append("---")
+    lines.append("</corpus_context>")
+    return "\n".join(lines)
+
+
+def _build_llm_prompt(
+    ticket: TicketInput,
+    inferred_domain: str | None,
+    retrieval: RetrievalResult,
+    risk: RiskAssessment,
+    allowed_areas: set[str],
+    retry_errors: list[str] | None = None,
+) -> str:
+    sorted_areas = sorted(allowed_areas)
+    domain_hint = inferred_domain or "unknown (Company was None and retrieval was ambiguous)"
+    parts = [
+        f"Company field: {ticket.company or 'None'}",
+        f"Inferred domain: {domain_hint}",
+        f"Deterministic risk flags: {', '.join(risk.risk_reasons) if risk.risk_reasons else 'none'}",
+        f"Multi-request detected: {risk.is_multi_request}",
+        f"Allowed product_area values: {', '.join(sorted_areas)}",
+        "",
+        format_untrusted_ticket(ticket.subject, ticket.issue),
+        "",
+        _format_corpus_context(retrieval.chunks),
+    ]
+    if retry_errors:
+        parts.extend(
+            [
+                "",
+                "PREVIOUS OUTPUT FAILED VALIDATION. Fix these exact errors and return valid JSON:",
+                *[f"- {err}" for err in retry_errors],
+            ]
+        )
+    return "\n".join(parts)
+
+
+def _decision_from_dict(payload: dict[str, Any]) -> TriageDecision:
+    cited = payload.get("cited_urls") or []
+    if not isinstance(cited, list):
+        cited = []
+    return TriageDecision(
+        status=str(payload.get("status", "")).strip().lower(),
+        product_area=str(payload.get("product_area", "")).strip(),
+        response=str(payload.get("response", "")).strip(),
+        justification=str(payload.get("justification", "")).strip(),
+        request_type=str(payload.get("request_type", "")).strip().lower(),
+        cited_urls=[str(u).strip() for u in cited if str(u).strip()],
+    )
+
+
+class SupportTriageAgent:
+    """End-to-end multi-domain support triage agent."""
+
+    def __init__(self, config: TriageConfig) -> None:
+        self.config = config
+        self.cache = DiskCache(config.cache_dir)
+        self.chunks, self.allowed_product_areas = load_corpus_chunks(
+            data_dir=config.data_dir,
+            max_chunk_chars=config.thresholds.max_chunk_chars,
+            chunk_overlap_chars=config.thresholds.chunk_overlap_chars,
+            cache=self.cache,
+        )
+        self.retriever = BM25Retriever(self.chunks, cache=self.cache)
+        self.llm = LLMClient(config, cache=self.cache)
+
+    def triage_ticket(
+        self,
+        ticket: TicketInput,
+        debug_dir: Path | None = None,
+    ) -> TriageDecision:
+        """Triage a single ticket and optionally write its debug trace."""
+        risk = assess_risk(ticket)
+        query = f"{ticket.subject}\n{ticket.issue}".strip()
+
+        explicit_domain = ticket.normalized_company
+        if explicit_domain:
+            retrieval = self.retriever.retrieve(
+                query=query,
+                domain=explicit_domain,
+                top_k=self.config.thresholds.top_k,
+            )
+            inferred_domain = explicit_domain
+            domain_reason = "explicit_company"
+        else:
+            cross_retrieval = self.retriever.retrieve(
+                query=query,
+                domain=None,
+                top_k=self.config.thresholds.top_k,
+            )
+            inferred_domain, domain_reason = infer_domain_from_text_and_scores(
+                ticket,
+                cross_retrieval.domain_scores,
+                min_score=self.config.thresholds.min_domain_inference_score,
+                min_margin=self.config.thresholds.min_domain_margin,
+            )
+            if inferred_domain:
+                retrieval = self.retriever.retrieve(
+                    query=query,
+                    domain=inferred_domain,
+                    top_k=self.config.thresholds.top_k,
+                )
+            else:
+                retrieval = cross_retrieval
+
+        mode_used = "fallback"
+        validation_errors: list[str] = []
+        decision: TriageDecision
+
+        if not self.llm.is_available():
+            decision = build_fallback_decision(
+                ticket=ticket,
+                retrieved=retrieval.chunks,
+                top_score=retrieval.top_score,
+                inferred_domain=inferred_domain,
+                risk=risk,
+                min_score=self.config.thresholds.min_retrieval_score,
+                min_overlap=self.config.thresholds.min_token_overlap,
+            )
+        else:
+            mode_used = f"llm:{self.config.llm_provider}"
+            decision = self._run_llm_with_retry(
+                ticket=ticket,
+                inferred_domain=inferred_domain,
+                retrieval=retrieval,
+                risk=risk,
+                validation_errors=validation_errors,
+            )
+
+        # Enforce hard safety & grounding invariants on final decision
+        decision = self._enforce_safety_invariants(decision, retrieval, risk)
+
+        if debug_dir is not None:
+            self._write_debug_trace(
+                debug_dir=debug_dir,
+                ticket=ticket,
+                inferred_domain=inferred_domain,
+                domain_reason=domain_reason,
+                retrieval=retrieval,
+                risk=risk,
+                mode_used=mode_used,
+                validation_errors=validation_errors,
+                decision=decision,
+            )
+
+        return decision
+
+    def _run_llm_with_retry(
+        self,
+        ticket: TicketInput,
+        inferred_domain: str | None,
+        retrieval: RetrievalResult,
+        risk: RiskAssessment,
+        validation_errors: list[str],
+    ) -> TriageDecision:
+        last_errors: list[str] = []
+        attempts = 1 + max(0, self.config.max_retries)
+        for attempt in range(attempts):
+            prompt = _build_llm_prompt(
+                ticket=ticket,
+                inferred_domain=inferred_domain,
+                retrieval=retrieval,
+                risk=risk,
+                allowed_areas=self.allowed_product_areas,
+                retry_errors=last_errors if attempt > 0 else None,
+            )
+            try:
+                raw_dict = self.llm.complete_json(prompt)
+                candidate = _decision_from_dict(raw_dict)
+                errs = validate_decision(
+                    candidate,
+                    allowed_product_areas=self.allowed_product_areas,
+                    retrieved_chunks=retrieval.chunks,
+                )
+                if not errs:
+                    return candidate
+                last_errors = errs
+                validation_errors.extend([f"attempt_{attempt+1}: {e}" for e in errs])
+            except Exception as exc:  # noqa: BLE001
+                msg = f"attempt_{attempt+1}: {type(exc).__name__}: {exc}"
+                last_errors = [msg]
+                validation_errors.append(msg)
+
+        # Validation failed after retry -> safe escalation fallback
+        return TriageDecision(
+            status=Status.ESCALATED.value,
+            product_area="",
+            response=(
+                "I'm escalating your request to a human support specialist so we can provide "
+                "an accurate and verified response."
+            ),
+            justification=(
+                "Escalated after LLM output failed schema/grounding validation on retry: "
+                + "; ".join(validation_errors[-2:])
+            ),
+            request_type=risk.suggested_request_type or RequestType.PRODUCT_ISSUE.value,
+        )
+
+    def _enforce_safety_invariants(
+        self,
+        decision: TriageDecision,
+        retrieval: RetrievalResult,
+        risk: RiskAssessment,
+    ) -> TriageDecision:
+        """Apply deterministic safety overrides regardless of LLM output."""
+        top_chunk = retrieval.chunks[0] if retrieval.chunks else None
+        low_conf = (
+            top_chunk is None
+            or retrieval.top_score < self.config.thresholds.min_retrieval_score
+            or top_chunk.token_overlap < self.config.thresholds.min_token_overlap
+        )
+
+        # High-risk or prompt-injection tickets MUST escalate
+        if risk.is_high_risk and decision.status != Status.ESCALATED.value:
+            decision.status = Status.ESCALATED.value
+            decision.justification = (
+                f"{decision.justification} [Safety override: escalated due to {', '.join(risk.risk_reasons)}]"
+            ).strip()
+
+        # Low retrieval confidence cannot be replied unless classified as invalid out-of-scope
+        if (
+            low_conf
+            and decision.status == Status.REPLIED.value
+            and decision.request_type != RequestType.INVALID.value
+        ):
+            decision.status = Status.ESCALATED.value
+            decision.response = (
+                "I couldn't find enough verified information in our support documentation to answer "
+                "this confidently. I'm escalating your ticket to a human support specialist."
+            )
+            decision.justification = (
+                f"Low retrieval confidence (top_score={retrieval.top_score:.2f}); escalated for accuracy."
+            )
+
+        # Final validation guarantee
+        errs = validate_decision(decision, self.allowed_product_areas, retrieval.chunks)
+        if errs:
+            return TriageDecision(
+                status=Status.ESCALATED.value,
+                product_area="",
+                response=(
+                    "I'm escalating your request to a human support specialist for accurate assistance."
+                ),
+                justification=f"Fallback escalation after validation error: {'; '.join(errs)}",
+                request_type=risk.suggested_request_type,
+            )
+        return decision
+
+    def _write_debug_trace(
+        self,
+        debug_dir: Path,
+        ticket: TicketInput,
+        inferred_domain: str | None,
+        domain_reason: str,
+        retrieval: RetrievalResult,
+        risk: RiskAssessment,
+        mode_used: str,
+        validation_errors: list[str],
+        decision: TriageDecision,
+    ) -> None:
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        trace = {
+            "row_index": ticket.row_index,
+            "company_raw": ticket.company,
+            "inferred_domain": inferred_domain,
+            "domain_reason": domain_reason,
+            "mode_used": mode_used,
+            "risk_gate": asdict(risk),
+            "retrieval": {
+                "top_score": retrieval.top_score,
+                "score_margin": retrieval.score_margin,
+                "domain_scores": retrieval.domain_scores,
+                "chunks": [
+                    {
+                        "chunk_id": rc.chunk.chunk_id,
+                        "domain": rc.chunk.domain,
+                        "product_area": rc.chunk.product_area,
+                        "title": rc.chunk.title,
+                        "source_url": rc.chunk.source_url,
+                        "score": rc.score,
+                        "token_overlap": rc.token_overlap,
+                    }
+                    for rc in retrieval.chunks
+                ],
+            },
+            "validation_errors": validation_errors,
+            "final_decision": asdict(decision),
+        }
+        out_path = debug_dir / f"ticket_{ticket.row_index:03d}.json"
+        out_path.write_text(
+            json.dumps(trace, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
