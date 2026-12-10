@@ -20,10 +20,11 @@ Run triage on a tickets CSV:
 python -m code run --input support_tickets/support_tickets.csv --output support_tickets/output.csv
 ```
 
-Force the deterministic offline baseline:
+Force the deterministic offline baseline or hybrid RRF retrieval:
 
 ```bash
 python -m code run --input support_tickets/support_tickets.csv --output support_tickets/output.csv --no-llm
+python -m code run --input support_tickets/support_tickets.csv --output support_tickets/output.csv --hybrid
 ```
 
 Compatibility entrypoint:

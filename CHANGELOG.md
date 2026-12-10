@@ -135,3 +135,18 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/safety.py`, `code/llm.py`, `code/triage.py`: Standardized pure prompt-injection/override probes (with no underlying high-risk issue) to `status="replied"`, `request_type="invalid"`, `product_area=""` with a polite non-leaking refusal, while keeping injection combined with high-risk categories (fraud/dispute/lockout/outage) at `status="escalated"`.
   - `code/tests/edge_cases.csv`, `code/tests/heldout_cases.csv`, `code/tests/test_injection.py`: Updated edge row 15 and heldout row 8 to `replied` + `invalid` with non-leakage assertions; verified heldout rows 1–3 against corpus docs (replaced row 2 with Visa `regulations_fees` interchange/surcharging doc because `data-security.md` covers breach response rather than general PCI overview, and aligned row 1 and row 3 wording with `9487310` and `13133195`).
 - **Verification**: **31/31** unit tests pass.
+
+## Held-Out Evaluation, Phase 2 Production Run & Phase 3–4 Polish
+- **Held-out run (`code/tests/heldout_cases.csv`, 10 rows — run once in both modes)**:
+  - **Headline (8 rows, excluding low-confidence Row 7 and assumption-based Row 9)**:
+    - `--no-llm`: `status=1.000`, `request_type=1.000`, `product_area=0.750`, `url_grounding=1.000`, `esc_P=1.000`, `esc_R=1.000`.
+    - Live LLM (`gemini-3.5-flash-lite`): `status=0.875`, `request_type=1.000`, `product_area=1.000`, `url_grounding=1.000`, `esc_P=0.667`, `esc_R=1.000` (1 chunk-level miss on Row 1 where BM25 returned `9487310#7/#10` instead of `#2`).
+  - **All 10 rows**: `--no-llm` (`status=1.000`, `type=1.000`, `area=0.700`, `url=1.000`, `esc_P=1.000`, `esc_R=1.000`) vs Live LLM (`status=0.900`, `type=1.000`, `area=0.900`, `url=1.000`, `esc_P=0.800`, `esc_R=1.000`).
+- **Phase 2 (`support_tickets/support_tickets.csv` → `support_tickets/output.csv`)**:
+  - Ran with `LLM_MODEL=gemini-3.5-flash-lite`: **29 tickets** → **`replied=9` (31.0%)**, **`escalated=20` (69.0%)**, **0** unverified URLs, **0** fallback-error escalations.
+- **Phase 3 (`--hybrid` retrieval behind flag)**:
+  - `code/retriever.py`, `code/triage.py`, `code/tests/test_retrieval.py`: Added deterministic, cacheable `HybridRetriever` combining BM25 with subword/word TF-IDF cosine (and optional cached provider embeddings when `EMBEDDING_MODEL` is set) via Reciprocal Rank Fusion (`rrf_k=60`).
+  - Kept BM25 as the default because `--no-llm --hybrid` matched BM25 on `sample_support_tickets.csv` (`product_area=0.700`) and scored lower on `edge_cases.csv` (`product_area=0.778` vs `0.833`).
+- **Phase 4 (`docs/results.md`, `README.md`, `code/README.md`)**:
+  - Recorded benchmark tables, held-out comparison, Sample Row 2 known defensible disagreement, and CLI/architecture docs.
+- **Verification**: **32/32** unit tests pass; `--no-llm` `edge_cases.csv` hits `status=1.000, type=1.000, area=0.833, url=1.000, esc_P=1.000, esc_R=1.000`.

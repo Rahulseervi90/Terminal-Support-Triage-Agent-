@@ -5,10 +5,12 @@ A terminal-based multi-domain support triage agent built with Python 3.11+ that 
 ## Overview
 
 For each support ticket (`Issue`, `Subject`, `Company`), the agent:
-1. **Assesses safety & risk**: detects prompt-injection attempts, outages/critical bugs, fraud/billing disputes, account access lockouts, assessment integrity issues, legal/security matters, and multi-request tickets.
-2. **Infers domain** (when `Company` is `None`): combines explicit domain signals and cross-domain retrieval confidence margins.
-3. **Retrieves corpus evidence**: deterministic BM25 over chunked markdown articles (`data/`) with source URL and `product_area` metadata derived from the corpus structure.
-4. **Generates & validates structured output**: either via a provider-agnostic LLM wrapper (`LLM_PROVIDER`, `LLM_MODEL`, `API_KEY`, `temperature=0`) or the deterministic `--no-llm` rule-based fallback. Every prediction is schema-validated (enums, taxonomy, and URL provenance against retrieved chunks), with one retry on validation failure and safe escalation fallback.
+1. **Assesses safety & risk**: detects pure prompt-injection probes (refused safely as `replied + invalid`), outages/`5xx` bugs (`escalated + bug`), active fraud/billing disputes, account access lockouts/compromise, assessment integrity issues, legal/security matters, and multi-request tickets (answering grounded parts while escalating the whole ticket).
+2. **Infers domain** (when `Company` is `None`): combines explicit domain mentions and score-distribution retrieval margins (`min_domain_inference_score=18.0`, `min_domain_margin=5.0`).
+3. **Retrieves corpus evidence**: deterministic BM25 (default) or `--hybrid` (BM25 + cached vector/embedding Reciprocal Rank Fusion) over chunked markdown articles (`data/`) with `source_url` and corpus-derived `product_area` metadata.
+4. **Generates & validates structured output**: either via a provider-agnostic LLM wrapper (`LLM_PROVIDER`, `LLM_MODEL`, `API_KEY`, `temperature=0`, 429/503 exponential backoff, `cited_chunk_ids` → `source_url` mapping) or the deterministic `--no-llm` rule-based fallback. Every prediction passes enum, taxonomy, URL-provenance, and monotonic escalation invariants (with one retry on validation failure, then safe escalation fallback).
+
+See [docs/results.md](./docs/results.md) for benchmark tables across `sample_support_tickets.csv`, `edge_cases.csv`, and `heldout_cases.csv`, and [CHANGELOG.md](./CHANGELOG.md) for the full iteration history.
 
 ## Repository Layout
 
@@ -23,16 +25,20 @@ For each support ticket (`Issue`, `Subject`, `Company`), the agent:
 │   ├── models.py          # Enums, dataclasses, schema & URL-grounding validator
 │   ├── cache.py           # Deterministic UTF-8 JSON disk cache
 │   ├── corpus.py          # Markdown/frontmatter loader, chunker, product_area taxonomy
-│   ├── retriever.py       # Deterministic BM25 retriever
+│   ├── retriever.py       # Deterministic BM25 + optional `--hybrid` RRF retriever
 │   ├── safety.py          # Untrusted-input delimiting, risk gates, domain inference
 │   ├── llm.py             # Provider-agnostic LLM wrapper + offline rule-based fallback
 │   ├── triage.py          # End-to-end orchestrator + per-ticket debug traces
 │   ├── eval.py            # Evaluation script (per-column accuracy, escalation P/R, mismatches)
 │   ├── README.md          # Module-level usage notes
-│   └── tests/             # Unit tests & tests/edge_cases.csv
-├── data/                  # Local support corpus (claude/, hackerrank/, visa/)
-├── support_tickets/       # Input tickets, labeled smoke-test CSV, and output CSV
+│   └── tests/             # Unit tests, edge_cases.csv, and heldout_cases.csv
+├── docs/
+│   └── results.md         # Benchmark tables, held-out comparison, and known disagreements
+├── data/                  # Local support corpus (gitignored; fetch instructions below)
+├── support_tickets/       # Input/sample/output CSVs (gitignored; fetch instructions below)
 ├── problem_statement.md   # Problem specification and I/O schema
+├── CHANGELOG.md           # Iteration log with metric deltas
+├── LICENSE                # MIT License (code only; third-party data excluded)
 ├── .env.example           # Example environment configuration
 └── requirements.txt
 ```
