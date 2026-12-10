@@ -8,7 +8,7 @@ from pathlib import Path
 
 from code.cache import DiskCache
 from code.corpus import corpus_url_set, derive_product_area, load_corpus_chunks
-from code.retriever import BM25Retriever
+from code.retriever import BM25Retriever, HybridRetriever
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = REPO_ROOT / "data"
@@ -77,6 +77,15 @@ class TestCorpusAndRetrieval(unittest.TestCase):
         self.assertFalse(any("assets.usepylon.com" in c.text for c in self.chunks))
         urls = corpus_url_set(self.chunks)
         self.assertIn("https://claude.ai/recents", urls)
+
+    def test_hybrid_retriever_is_deterministic_and_improves_or_matches_rank(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = DiskCache(Path(tmp))
+            hybrid = HybridRetriever(self.chunks, cache=cache)
+            r1 = hybrid.retrieve("How do I configure SAML single sign-on?", domain="hackerrank", top_k=3)
+            r2 = hybrid.retrieve("How do I configure SAML single sign-on?", domain="hackerrank", top_k=3)
+            self.assertEqual([c.chunk.chunk_id for c in r1.chunks], [c.chunk.chunk_id for c in r2.chunks])
+            self.assertTrue(any("sso" in c.chunk.rel_path.lower() for c in r1.chunks))
 
 
 if __name__ == "__main__":

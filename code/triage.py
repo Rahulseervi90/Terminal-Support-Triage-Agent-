@@ -20,7 +20,7 @@ from .models import (
     URL_PATTERN,
     validate_decision,
 )
-from .retriever import BM25Retriever, RetrievalResult
+from .retriever import BM25Retriever, HybridRetriever, RetrievalResult
 from .safety import RiskAssessment, assess_risk, format_untrusted_ticket, infer_domain_from_text_and_scores
 
 
@@ -144,7 +144,15 @@ class SupportTriageAgent:
             cache=self.cache,
         )
         self.corpus_urls = corpus_url_set(self.chunks)
-        self.retriever = BM25Retriever(self.chunks, cache=self.cache)
+        if config.hybrid:
+            self.retriever: BM25Retriever | HybridRetriever = HybridRetriever(
+                self.chunks,
+                cache=self.cache,
+                api_key=config.api_key if not config.no_llm else "",
+                embedding_provider=config.llm_provider,
+            )
+        else:
+            self.retriever = BM25Retriever(self.chunks, cache=self.cache)
         self.llm = LLMClient(config, cache=self.cache)
 
     def triage_ticket(
