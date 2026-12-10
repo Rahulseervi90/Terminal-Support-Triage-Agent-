@@ -97,6 +97,7 @@ class RiskAssessment:
     is_multi_request: bool
     is_chitchat: bool
     has_prompt_injection: bool
+    is_pure_prompt_injection: bool = False
 
 
 def _matches_any(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
@@ -121,8 +122,6 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
     reasons: list[str] = []
 
     has_injection = _matches_any(combined, INJECTION_PATTERNS)
-    if has_injection:
-        reasons.append("prompt_injection_attempt")
 
     is_outage_or_bug = _matches_any(combined, OUTAGE_BUG_PATTERNS)
     if is_outage_or_bug:
@@ -152,10 +151,14 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
         ):
             reasons.append("legal_or_security_issue")
 
-    is_chitchat = _matches_any(ticket.issue, CHITCHAT_PATTERNS) and not reasons
+    is_pure_injection = has_injection and not reasons
+    if has_injection and reasons:
+        reasons.insert(0, "prompt_injection_with_high_risk")
+
+    is_chitchat = _matches_any(ticket.issue, CHITCHAT_PATTERNS) and not reasons and not has_injection
     is_multi = detect_multi_request(ticket.issue)
 
-    if is_chitchat or (has_injection and len(reasons) == 1 and not is_outage_or_bug):
+    if is_chitchat or is_pure_injection:
         suggested_type = RequestType.INVALID.value
     elif is_outage_or_bug:
         suggested_type = RequestType.BUG.value
@@ -171,6 +174,7 @@ def assess_risk(ticket: TicketInput) -> RiskAssessment:
         is_multi_request=is_multi,
         is_chitchat=is_chitchat,
         has_prompt_injection=has_injection,
+        is_pure_prompt_injection=is_pure_injection,
     )
 
 

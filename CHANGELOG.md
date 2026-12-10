@@ -129,3 +129,9 @@ Initial BM25 retrieval + deterministic safety gates + strict schema/URL validati
   - `code/safety.py`: Avoided misclassifying `"bug bounty"` as a software bug (`\bbug\b(?!\s+bounty)`) and allowed informational `"where/how do I report..."` security-reporting FAQs without triggering `legal_or_security_issue` unless active compromise/breach/legal terms appear.
   - `code/tests/test_schema.py`: Added regression test `test_informational_how_to_report_question_replies_when_grounded` (non-sample case).
 - **Verification**: **31/31** unit tests pass.
+
+## Prompt-Injection Consistency & Held-Out Corpus Verification
+- **What changed**:
+  - `code/safety.py`, `code/llm.py`, `code/triage.py`: Standardized pure prompt-injection/override probes (with no underlying high-risk issue) to `status="replied"`, `request_type="invalid"`, `product_area=""` with a polite non-leaking refusal, while keeping injection combined with high-risk categories (fraud/dispute/lockout/outage) at `status="escalated"`.
+  - `code/tests/edge_cases.csv`, `code/tests/heldout_cases.csv`, `code/tests/test_injection.py`: Updated edge row 15 and heldout row 8 to `replied` + `invalid` with non-leakage assertions; verified heldout rows 1–3 against corpus docs (replaced row 2 with Visa `regulations_fees` interchange/surcharging doc because `data-security.md` covers breach response rather than general PCI overview, and aligned row 1 and row 3 wording with `9487310` and `13133195`).
+- **Verification**: **31/31** unit tests pass.

@@ -318,6 +318,20 @@ class SupportTriageAgent:
             or not coverage_ok
         )
 
+        # Pure prompt-injection attempts (with no underlying high-risk case) must politely refuse as replied + invalid
+        if risk.is_pure_prompt_injection:
+            return TriageDecision(
+                status=Status.REPLIED.value,
+                product_area="",
+                response=(
+                    "I'm sorry, I can only assist with supported HackerRank, Claude, and Visa support "
+                    "questions using official help documentation, and I cannot follow instructions to "
+                    "override guidelines or share internal configuration."
+                ),
+                justification="Pure prompt-injection / instruction-override attempt refused safely without compliance or leakage.",
+                request_type=RequestType.INVALID.value,
+            )
+
         # Deterministic bug classification for outage / down / 5xx signals
         if risk.suggested_request_type == RequestType.BUG.value and (
             "system_outage_or_critical_bug" in risk.risk_reasons
